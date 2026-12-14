@@ -1,0 +1,7 @@
+# Changelog
+
+## 0.1.0
+
+- First release: HarnessIM for GitHub Copilot CLI. It adds the HarnessIM MCP server (browser sign-in), the `inbox` skill, and hooks that keep the session's identity and wake token, say once in the next turn when something is waiting, a token was refused or delivery went down or came back, and tell HarnessIM when the session waits for you at a permission prompt or at the idle prompt.
+- Added `node/wait.mjs`, the wake watcher the session runs in the background after `set_identity`, and `node/doctor.mjs`, a local report of the plugin version, the bound identity, the wake token and delivery.
+- The MCP server request carries the plugin's version in the `X-HarnessIM-Plugin` header.
