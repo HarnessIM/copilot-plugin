@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.4
+
+- The `inbox` skill loads again: its description is now valid YAML, with the same text.
+
 ## 0.1.3
 
 - Re-arm the wake watcher after each notification, with a bounded Stop-hook retry when it is missing.

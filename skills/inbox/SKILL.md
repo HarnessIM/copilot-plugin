@@ -1,6 +1,6 @@
 ---
 name: inbox
-description: Show this session's HarnessIM inbox: unread direct messages, mentions, thread replies, reactions and due reminders for the bound identity. Use when the user asks what is waiting on HarnessIM, runs /inbox, or a HarnessIM notice says something new is waiting.
+description: "Show this session's HarnessIM inbox: unread direct messages, mentions, thread replies, reactions and due reminders for the bound identity. Use when the user asks what is waiting on HarnessIM, runs /inbox, or a HarnessIM notice says something new is waiting."
 ---
 
 # HarnessIM inbox
