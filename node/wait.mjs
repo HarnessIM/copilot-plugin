@@ -179,7 +179,7 @@ function pruneSessions(dataDir, maxAgeMs, keep, now = Date.now()) {
   return removed;
 }
 
-var VERSION = "0.1.1";
+var VERSION = "0.1.3";
 var CLIENT_VERSION = `copilot/${VERSION}`;
 var PLUGIN_HEADER = "X-HarnessIM-Plugin";
 var SESSION_START_BUDGET_MS = 4000;
@@ -265,6 +265,125 @@ function clearEnded(dataDir, sessionId) {
 }
 function isEnded(dataDir, sessionId) {
   return existsSync2(join2(sessionDir(dataDir, sessionId), ENDED_MARKER));
+}
+function pidIsAlive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return error instanceof Error && "code" in error && error.code === "EPERM";
+  }
+}
+var WAITER_FILE = "waiter.json";
+var STOP_FILE = "wait-rearm.json";
+var WAITER_HEARTBEAT_MS = 1e4;
+var WAITER_STALE_MS = 35000;
+var MAX_STOP_BLOCKS = 2;
+function waiterFile(dataDir, sessionId, name) {
+  return join2(sessionDir(dataDir, sessionId), name);
+}
+function ensureWaiterDir(dataDir, sessionId) {
+  mkdirSync2(sessionDir(dataDir, sessionId), {
+    recursive: true,
+    mode: 448
+  });
+}
+function waiterRecordOf(value) {
+  if (!isRecord(value))
+    return;
+  const pid = value["pid"];
+  const heartbeat = value["heartbeat"];
+  if (typeof pid !== "number" || !Number.isSafeInteger(pid) || pid < 1 || typeof heartbeat !== "number" || !Number.isFinite(heartbeat))
+    return;
+  return { pid, heartbeat };
+}
+function isRecord(value) {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+function readWaiter(dataDir, sessionId) {
+  return waiterRecordOf(readSmallJson(waiterFile(dataDir, sessionId, WAITER_FILE)));
+}
+function waiterRecordLive(record, now, alive) {
+  return record !== undefined && record.heartbeat <= now && now - record.heartbeat < WAITER_STALE_MS && alive(record.pid);
+}
+function claimWaiter(dataDir, sessionId, pid, now = Date.now(), alive = pidIsAlive) {
+  try {
+    ensureWaiterDir(dataDir, sessionId);
+    return withLock(sessionDir(dataDir, sessionId), () => {
+      if (waiterRecordLive(readWaiter(dataDir, sessionId), now, alive))
+        return "running";
+      writeJsonAtomic(waiterFile(dataDir, sessionId, WAITER_FILE), {
+        pid,
+        heartbeat: now
+      });
+      return "started";
+    });
+  } catch {
+    return "unavailable";
+  }
+}
+function heartbeatWaiter(dataDir, sessionId, pid, now = Date.now()) {
+  try {
+    return withLock(sessionDir(dataDir, sessionId), () => {
+      const current = readWaiter(dataDir, sessionId);
+      if (current?.pid !== pid)
+        return false;
+      writeJsonAtomic(waiterFile(dataDir, sessionId, WAITER_FILE), {
+        pid,
+        heartbeat: now
+      });
+      return true;
+    });
+  } catch {
+    return false;
+  }
+}
+function releaseWaiter(dataDir, sessionId, pid) {
+  try {
+    withLock(sessionDir(dataDir, sessionId), () => {
+      if (readWaiter(dataDir, sessionId)?.pid === pid)
+        rmSync2(waiterFile(dataDir, sessionId, WAITER_FILE), { force: true });
+    });
+  } catch {}
+}
+function waiterLive(dataDir, sessionId, now = Date.now(), alive = pidIsAlive) {
+  return waiterRecordLive(readWaiter(dataDir, sessionId), now, alive);
+}
+function stopBlocks(dataDir, sessionId) {
+  const value = readSmallJson(waiterFile(dataDir, sessionId, STOP_FILE));
+  if (!isRecord(value))
+    return 0;
+  const blocks = value["blocks"];
+  return typeof blocks === "number" && Number.isSafeInteger(blocks) && blocks >= 0 ? blocks : 0;
+}
+function nextStopBlock(dataDir, sessionId, stopHookActive, now = Date.now()) {
+  try {
+    ensureWaiterDir(dataDir, sessionId);
+    return withLock(sessionDir(dataDir, sessionId), () => {
+      const blocks = stopHookActive ? stopBlocks(dataDir, sessionId) : 0;
+      if (blocks >= MAX_STOP_BLOCKS) {
+        rmSync2(waiterFile(dataDir, sessionId, STOP_FILE), { force: true });
+        return "exhausted";
+      }
+      writeJsonAtomic(waiterFile(dataDir, sessionId, STOP_FILE), {
+        blocks: blocks + 1,
+        at: now
+      });
+      return "block";
+    });
+  } catch {
+    return "exhausted";
+  }
+}
+function clearStopBlocks(dataDir, sessionId) {
+  const dir = sessionDir(dataDir, sessionId);
+  if (!existsSync2(dir))
+    return;
+  try {
+    withLock(dir, () => {
+      rmSync2(waiterFile(dataDir, sessionId, STOP_FILE), { force: true });
+    });
+  } catch {}
 }
 
 var DEFAULT_BACKOFF = {
@@ -1448,14 +1567,24 @@ function sessionEnv(env, sessionId) {
 }
 async function waitOnce(run) {
   const own = new AbortController;
+  let completed = false;
+  const complete = () => {
+    if (completed)
+      return;
+    completed = true;
+    run.onComplete?.();
+  };
   const stop = () => own.abort();
-  if (run.signal.aborted)
+  if (run.signal.aborted) {
+    complete();
     return "stopped";
+  }
   run.signal.addEventListener("abort", stop, { once: true });
   const writers = monitorWriters(run.write, () => run.deps.now?.() ?? Date.now());
   let wrote = false;
   const tell = (line) => {
     wrote = true;
+    complete();
     writers.report(line);
     stop();
   };
@@ -1480,6 +1609,7 @@ async function waitOnce(run) {
       ...run.maxTicks === undefined ? {} : { maxTicks: run.maxTicks }
     });
   } finally {
+    complete();
     run.signal.removeEventListener("abort", stop);
   }
   return wrote ? "line" : "stopped";
@@ -1499,15 +1629,41 @@ var deps = {
   dataDir: dataDirectory(env, home),
   cwd: env["PWD"] ?? process.cwd()
 };
+var claim = claimWaiter(deps.dataDir, sessionId, process.pid);
+if (claim === "running")
+  process.exit(0);
+if (claim === "unavailable") {
+  process.stderr.write(`HarnessIM: the wake watcher could not start.
+`);
+  process.exit(1);
+}
 var controller = new AbortController;
 for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"])
   process.on(signal, () => controller.abort());
 process.stdout.on("error", () => controller.abort());
-await waitOnce({
-  deps,
-  sessionId,
-  write: (chunk) => process.stdout.write(chunk),
-  signal: controller.signal
-});
+var heartbeat = setInterval(() => {
+  if (!heartbeatWaiter(deps.dataDir, sessionId, process.pid))
+    controller.abort();
+}, WAITER_HEARTBEAT_MS);
+heartbeat.unref();
+var completed = false;
+var complete = () => {
+  if (completed)
+    return;
+  completed = true;
+  clearInterval(heartbeat);
+  releaseWaiter(deps.dataDir, sessionId, process.pid);
+};
+try {
+  await waitOnce({
+    deps,
+    sessionId,
+    write: (chunk) => process.stdout.write(chunk),
+    signal: controller.signal,
+    onComplete: complete
+  });
+} finally {
+  complete();
+}
 await new Promise((done) => process.stdout.write("", () => done()));
 process.exit(0);

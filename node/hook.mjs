@@ -1516,6 +1516,12 @@ function parseInput(raw) {
   const event = text(o["hook_event_name"], 64);
   if (event !== undefined)
     out.hook_event_name = event;
+  const stopReason = text(o["stop_reason"], 64);
+  if (stopReason !== undefined)
+    out.stop_reason = stopReason;
+  const stopHookActive = o["stop_hook_active"];
+  if (typeof stopHookActive === "boolean")
+    out.stop_hook_active = stopHookActive;
   if (source === "startup" || source === "resume" || source === "new" || source === "clear")
     out.source = source;
   const prompt = text(o["prompt"], TEXT_MAX);
@@ -1576,7 +1582,7 @@ import {
 import { homedir } from "node:os";
 import { dirname as dirname2, join as join5 } from "node:path";
 import { fileURLToPath } from "node:url";
-var VERSION2 = "0.1.1";
+var VERSION2 = "0.1.3";
 var CLIENT_VERSION = `copilot/${VERSION2}`;
 var PLUGIN_HEADER2 = "X-HarnessIM-Plugin";
 var SESSION_START_BUDGET_MS = 4000;
@@ -1662,6 +1668,125 @@ function clearEnded(dataDir, sessionId) {
 }
 function isEnded(dataDir, sessionId) {
   return existsSync2(join5(sessionDir(dataDir, sessionId), ENDED_MARKER));
+}
+function pidIsAlive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return error instanceof Error && "code" in error && error.code === "EPERM";
+  }
+}
+var WAITER_FILE = "waiter.json";
+var STOP_FILE = "wait-rearm.json";
+var WAITER_HEARTBEAT_MS = 1e4;
+var WAITER_STALE_MS = 35000;
+var MAX_STOP_BLOCKS = 2;
+function waiterFile(dataDir, sessionId, name) {
+  return join5(sessionDir(dataDir, sessionId), name);
+}
+function ensureWaiterDir(dataDir, sessionId) {
+  mkdirSync4(sessionDir(dataDir, sessionId), {
+    recursive: true,
+    mode: 448
+  });
+}
+function waiterRecordOf(value) {
+  if (!isRecord(value))
+    return;
+  const pid = value["pid"];
+  const heartbeat = value["heartbeat"];
+  if (typeof pid !== "number" || !Number.isSafeInteger(pid) || pid < 1 || typeof heartbeat !== "number" || !Number.isFinite(heartbeat))
+    return;
+  return { pid, heartbeat };
+}
+function isRecord(value) {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+function readWaiter(dataDir, sessionId) {
+  return waiterRecordOf(readSmallJson(waiterFile(dataDir, sessionId, WAITER_FILE)));
+}
+function waiterRecordLive(record, now, alive) {
+  return record !== undefined && record.heartbeat <= now && now - record.heartbeat < WAITER_STALE_MS && alive(record.pid);
+}
+function claimWaiter(dataDir, sessionId, pid, now = Date.now(), alive = pidIsAlive) {
+  try {
+    ensureWaiterDir(dataDir, sessionId);
+    return withLock(sessionDir(dataDir, sessionId), () => {
+      if (waiterRecordLive(readWaiter(dataDir, sessionId), now, alive))
+        return "running";
+      writeJsonAtomic(waiterFile(dataDir, sessionId, WAITER_FILE), {
+        pid,
+        heartbeat: now
+      });
+      return "started";
+    });
+  } catch {
+    return "unavailable";
+  }
+}
+function heartbeatWaiter(dataDir, sessionId, pid, now = Date.now()) {
+  try {
+    return withLock(sessionDir(dataDir, sessionId), () => {
+      const current = readWaiter(dataDir, sessionId);
+      if (current?.pid !== pid)
+        return false;
+      writeJsonAtomic(waiterFile(dataDir, sessionId, WAITER_FILE), {
+        pid,
+        heartbeat: now
+      });
+      return true;
+    });
+  } catch {
+    return false;
+  }
+}
+function releaseWaiter(dataDir, sessionId, pid) {
+  try {
+    withLock(sessionDir(dataDir, sessionId), () => {
+      if (readWaiter(dataDir, sessionId)?.pid === pid)
+        rmSync2(waiterFile(dataDir, sessionId, WAITER_FILE), { force: true });
+    });
+  } catch {}
+}
+function waiterLive(dataDir, sessionId, now = Date.now(), alive = pidIsAlive) {
+  return waiterRecordLive(readWaiter(dataDir, sessionId), now, alive);
+}
+function stopBlocks(dataDir, sessionId) {
+  const value = readSmallJson(waiterFile(dataDir, sessionId, STOP_FILE));
+  if (!isRecord(value))
+    return 0;
+  const blocks = value["blocks"];
+  return typeof blocks === "number" && Number.isSafeInteger(blocks) && blocks >= 0 ? blocks : 0;
+}
+function nextStopBlock(dataDir, sessionId, stopHookActive, now = Date.now()) {
+  try {
+    ensureWaiterDir(dataDir, sessionId);
+    return withLock(sessionDir(dataDir, sessionId), () => {
+      const blocks = stopHookActive ? stopBlocks(dataDir, sessionId) : 0;
+      if (blocks >= MAX_STOP_BLOCKS) {
+        rmSync2(waiterFile(dataDir, sessionId, STOP_FILE), { force: true });
+        return "exhausted";
+      }
+      writeJsonAtomic(waiterFile(dataDir, sessionId, STOP_FILE), {
+        blocks: blocks + 1,
+        at: now
+      });
+      return "block";
+    });
+  } catch {
+    return "exhausted";
+  }
+}
+function clearStopBlocks(dataDir, sessionId) {
+  const dir = sessionDir(dataDir, sessionId);
+  if (!existsSync2(dir))
+    return;
+  try {
+    withLock(dir, () => {
+      rmSync2(waiterFile(dataDir, sessionId, STOP_FILE), { force: true });
+    });
+  } catch {}
 }
 
 import { dirname as dirname3, join as join6, resolve } from "node:path";
@@ -1899,6 +2024,9 @@ function log(deps, event, sessionId, status, options) {
     decision: "none",
     plugin_version: VERSION2
   });
+}
+function logWatcherNotRearmed(deps, sessionId) {
+  log(deps, "Stop", sessionId, "watcher_not_rearmed", {});
 }
 var text2 = (value) => typeof value === "string" && value.trim() !== "" ? value : undefined;
 function summaryOf(details, message) {
@@ -2286,6 +2414,22 @@ async function afterAgent(input, deps, launch) {
     await clearWaiting({ ...input, hook_event_name: "Stop" }, deps);
     armIdle(input, deps, launch);
   } catch {}
+  if (input.stop_reason !== undefined && input.stop_reason !== "end_turn") {
+    clearStopBlocks(deps.dataDir, sessionId);
+    return "";
+  }
+  const state = loadState(deps.dataDir, sessionId);
+  if (state.wake === undefined || state.wake.dead === true) {
+    clearStopBlocks(deps.dataDir, sessionId);
+    return "";
+  }
+  if (waiterLive(deps.dataDir, sessionId, deps.now?.() ?? Date.now())) {
+    clearStopBlocks(deps.dataDir, sessionId);
+    return "";
+  }
+  if (nextStopBlock(deps.dataDir, sessionId, input.stop_hook_active === true, deps.now?.() ?? Date.now()) === "block")
+    return JSON.stringify({ decision: "block", reason: waitLine(sessionId) });
+  logWatcherNotRearmed(deps, sessionId);
   return "";
 }
 function notification(input, deps, launch) {
@@ -2300,6 +2444,7 @@ async function sessionEnd(input, deps) {
     try {
       markEnded(deps.dataDir, sessionId);
     } catch {}
+    clearStopBlocks(deps.dataDir, sessionId);
   }
   try {
     await clearWaiting({ ...input, hook_event_name: "SessionEnd" }, deps);

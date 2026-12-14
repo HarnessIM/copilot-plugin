@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.3
+
+- Re-arm the wake watcher after each notification, with a bounded Stop-hook retry when it is missing.
+
+## 0.1.2
+
+- Use the Copilot plugin marketplace for installation and updates.
+
 ## 0.1.1
 
 - After `set_identity`, the plugin trades the one-time wake claim the server now sends for the session's wake token, so live notifications start again and the token itself never appears in the agent's conversation.
