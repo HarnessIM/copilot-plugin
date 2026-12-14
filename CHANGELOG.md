@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.6
+
+- The update command now works on a direct install too: `copilot plugin update harnessim`.
+
 ## 0.1.5
 
 - Idle wake works on Windows: a hook or the wake watcher no longer crashes as it ends after talking to HarnessIM, and every hook has time to start its shell before Copilot CLI gives up on it.

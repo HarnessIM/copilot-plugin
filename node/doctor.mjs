@@ -508,7 +508,7 @@ function loadConfig(env) {
   };
 }
 
-var VERSION = "0.16.37";
+var VERSION = "0.16.38";
 var PLUGIN_HEADER = "X-HarnessIM-Plugin";
 var PRUNE_AFTER_MS = 7 * 24 * 60 * 60 * 1000;
 function loadDepsConfig(deps) {
@@ -1337,7 +1337,7 @@ import {
 import { homedir } from "node:os";
 import { dirname as dirname2, join as join4 } from "node:path";
 import { fileURLToPath } from "node:url";
-var VERSION2 = "0.1.5";
+var VERSION2 = "0.1.6";
 var CLIENT_VERSION = `copilot/${VERSION2}`;
 var PLUGIN_HEADER2 = "X-HarnessIM-Plugin";
 var SESSION_START_BUDGET_MS = 4000;
