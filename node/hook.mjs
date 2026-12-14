@@ -2,6 +2,14 @@ import { mkdirSync as mkdirSync7 } from "node:fs";
 import { homedir as homedir3 } from "node:os";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
 
+var EXIT_GRACE_MS = 500;
+var ignore = () => {};
+function exitCleanly(code = 0, graceMs = EXIT_GRACE_MS) {
+  process.stdout.on("error", ignore);
+  process.exitCode = code;
+  setTimeout(() => process.exit(code), graceMs).unref();
+}
+
 import { homedir as homedir2 } from "node:os";
 
 var DEFAULT_BACKOFF = {
@@ -1582,7 +1590,7 @@ import {
 import { homedir } from "node:os";
 import { dirname as dirname2, join as join5 } from "node:path";
 import { fileURLToPath } from "node:url";
-var VERSION2 = "0.1.4";
+var VERSION2 = "0.1.5";
 var CLIENT_VERSION = `copilot/${VERSION2}`;
 var PLUGIN_HEADER2 = "X-HarnessIM-Plugin";
 var SESSION_START_BUDGET_MS = 4000;
@@ -2468,16 +2476,13 @@ async function readStdin() {
   return Buffer.concat(chunks).toString("utf8");
 }
 function finish(out) {
-  const done = () => process.exit(0);
-  if (out === "")
-    done();
-  const timer = setTimeout(done, 200);
-  timer.unref();
-  process.stdout.write(`${out}
-`, done);
+  if (out !== "")
+    process.stdout.write(`${out}
+`);
+  exitCleanly(0);
 }
-process.on("uncaughtException", () => process.exit(0));
-process.on("unhandledRejection", () => process.exit(0));
+process.on("uncaughtException", () => exitCleanly(0));
+process.on("unhandledRejection", () => exitCleanly(0));
 var entry = process.argv[2] ?? "";
 var limit = HARD_LIMIT_MS[entry];
 if (limit !== undefined)

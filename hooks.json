@@ -6,7 +6,7 @@
         "type": "command",
         "bash": "node \"$PLUGIN_ROOT/node/hook.mjs\" session-start",
         "powershell": "node \"$env:PLUGIN_ROOT/node/hook.mjs\" session-start",
-        "timeoutSec": 8
+        "timeoutSec": 15
       }
     ],
     "UserPromptSubmit": [
@@ -14,7 +14,7 @@
         "type": "command",
         "bash": "node \"$PLUGIN_ROOT/node/hook.mjs\" prompt-submit",
         "powershell": "node \"$env:PLUGIN_ROOT/node/hook.mjs\" prompt-submit",
-        "timeoutSec": 4
+        "timeoutSec": 10
       }
     ],
     "PostToolUse": [
@@ -22,7 +22,7 @@
         "type": "command",
         "bash": "node \"$PLUGIN_ROOT/node/hook.mjs\" after-tool",
         "powershell": "node \"$env:PLUGIN_ROOT/node/hook.mjs\" after-tool",
-        "timeoutSec": 5
+        "timeoutSec": 12
       }
     ],
     "PostToolUseFailure": [
@@ -30,7 +30,7 @@
         "type": "command",
         "bash": "node \"$PLUGIN_ROOT/node/hook.mjs\" after-tool-failure",
         "powershell": "node \"$env:PLUGIN_ROOT/node/hook.mjs\" after-tool-failure",
-        "timeoutSec": 5
+        "timeoutSec": 12
       }
     ],
     "Stop": [
@@ -38,7 +38,7 @@
         "type": "command",
         "bash": "node \"$PLUGIN_ROOT/node/hook.mjs\" after-agent",
         "powershell": "node \"$env:PLUGIN_ROOT/node/hook.mjs\" after-agent",
-        "timeoutSec": 3
+        "timeoutSec": 10
       }
     ],
     "Notification": [
@@ -46,7 +46,7 @@
         "type": "command",
         "bash": "node \"$PLUGIN_ROOT/node/hook.mjs\" notification",
         "powershell": "node \"$env:PLUGIN_ROOT/node/hook.mjs\" notification",
-        "timeoutSec": 3
+        "timeoutSec": 10
       }
     ],
     "SessionEnd": [
@@ -54,7 +54,7 @@
         "type": "command",
         "bash": "node \"$PLUGIN_ROOT/node/hook.mjs\" session-end",
         "powershell": "node \"$env:PLUGIN_ROOT/node/hook.mjs\" session-end",
-        "timeoutSec": 2
+        "timeoutSec": 8
       }
     ]
   }

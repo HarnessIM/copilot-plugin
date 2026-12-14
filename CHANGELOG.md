@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.5
+
+- Idle wake works on Windows: a hook or the wake watcher no longer crashes as it ends after talking to HarnessIM, and every hook has time to start its shell before Copilot CLI gives up on it.
+
 ## 0.1.4
 
 - The `inbox` skill loads again: its description is now valid YAML, with the same text.

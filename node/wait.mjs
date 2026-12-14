@@ -1,5 +1,13 @@
 import { homedir as homedir2 } from "node:os";
 
+var EXIT_GRACE_MS = 500;
+var ignore = () => {};
+function exitCleanly(code = 0, graceMs = EXIT_GRACE_MS) {
+  process.stdout.on("error", ignore);
+  process.exitCode = code;
+  setTimeout(() => process.exit(code), graceMs).unref();
+}
+
 import {
   closeSync,
   existsSync as existsSync2,
@@ -179,7 +187,7 @@ function pruneSessions(dataDir, maxAgeMs, keep, now = Date.now()) {
   return removed;
 }
 
-var VERSION = "0.1.4";
+var VERSION = "0.1.5";
 var CLIENT_VERSION = `copilot/${VERSION}`;
 var PLUGIN_HEADER = "X-HarnessIM-Plugin";
 var SESSION_START_BUDGET_MS = 4000;
@@ -1666,4 +1674,4 @@ try {
   complete();
 }
 await new Promise((done) => process.stdout.write("", () => done()));
-process.exit(0);
+exitCleanly(0);
