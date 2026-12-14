@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.1
+
+- After `set_identity`, the plugin trades the one-time wake claim the server now sends for the session's wake token, so live notifications start again and the token itself never appears in the agent's conversation.
+
 ## 0.1.0
 
 - First release: HarnessIM for GitHub Copilot CLI. It adds the HarnessIM MCP server (browser sign-in), the `inbox` skill, and hooks that keep the session's identity and wake token, say once in the next turn when something is waiting, a token was refused or delivery went down or came back, and tell HarnessIM when the session waits for you at a permission prompt or at the idle prompt.

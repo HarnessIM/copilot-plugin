@@ -1363,6 +1363,8 @@ function abortableSleep(ms, signal) {
 
 var TOKEN = /^wt_[A-Za-z0-9._-]+$/;
 var LINE = /^Wake token: (wt_[A-Za-z0-9._-]+) — GET (\S+) with it/m;
+var CLAIM_LINE = /^Wake claim: (wt_[A-Za-z0-9._-]+) — GET (\S+) with it/m;
+var REDEEM_TIMEOUT_MS = 5000;
 function structured(response) {
   if (!response || typeof response !== "object" || Array.isArray(response))
     return;
@@ -1383,8 +1385,58 @@ function wakeFromSetIdentity(toolResponse) {
     return;
   return withUrl({ token: line[1] ?? "", url: line[2] ?? "" });
 }
+function claimFromSetIdentity(toolResponse) {
+  const line = CLAIM_LINE.exec(toolText(toolResponse));
+  if (!line)
+    return;
+  return { claim: line[1] ?? "", url: line[2] ?? "" };
+}
 function withUrl(grant) {
   return grant.url !== undefined && /^https?:\/\//.test(grant.url) ? grant : { token: grant.token };
+}
+function sameOrigin(a, b) {
+  try {
+    return new URL(a).origin === new URL(b).origin;
+  } catch {
+    return false;
+  }
+}
+async function redeemWakeClaim(found, options) {
+  const named = found.url !== undefined && /^https?:\/\//.test(found.url) ? found.url : undefined;
+  const url = named !== undefined && sameOrigin(named, options.fallbackUrl) ? named : options.fallbackUrl;
+  const doFetch = options.fetch ?? ((input, init) => fetch(input, init));
+  try {
+    const response = await doFetch(url, {
+      method: "GET",
+      headers: {
+        ...options.headers ?? {},
+        authorization: `Bearer ${found.claim}`
+      },
+      signal: AbortSignal.timeout(options.timeoutMs ?? REDEEM_TIMEOUT_MS)
+    });
+    if (!response.ok)
+      return;
+    const body = await response.json();
+    const token = body?.wake_token;
+    if (typeof token !== "string" || !TOKEN.test(token))
+      return;
+    return named !== undefined && url === named ? { token, url } : { token };
+  } catch {
+    return;
+  }
+}
+async function wakeGrantFromSetIdentity(toolResponse, options) {
+  const direct = wakeFromSetIdentity(toolResponse);
+  if (direct)
+    return direct;
+  const claim = claimFromSetIdentity(toolResponse);
+  return claim ? redeemWakeClaim(claim, options) : undefined;
+}
+function wakeGrantOf(deps, response) {
+  return wakeGrantFromSetIdentity(response, {
+    ...deps.fetch ? { fetch: deps.fetch } : {},
+    fallbackUrl: `${loadDepsConfig(deps).baseUrl}/wake`
+  });
 }
 
 var AUTH_CODES = new Set([
@@ -1524,7 +1576,7 @@ import {
 import { homedir } from "node:os";
 import { dirname as dirname2, join as join5 } from "node:path";
 import { fileURLToPath } from "node:url";
-var VERSION2 = "0.1.0";
+var VERSION2 = "0.1.1";
 var CLIENT_VERSION = `copilot/${VERSION2}`;
 var PLUGIN_HEADER2 = "X-HarnessIM-Plugin";
 var SESSION_START_BUDGET_MS = 4000;
@@ -2144,7 +2196,7 @@ async function postSetIdentity(input, deps, sessionId) {
   const bound = identityFromSetIdentity(input.tool_input, response);
   if (!bound)
     return "";
-  const grant = wakeFromSetIdentity(response);
+  const grant = await wakeGrantOf(deps, response);
   const at = new Date(deps.now?.() ?? Date.now()).toISOString();
   try {
     updateState(deps.dataDir, sessionId, (state) => {

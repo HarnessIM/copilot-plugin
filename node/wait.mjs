@@ -179,7 +179,7 @@ function pruneSessions(dataDir, maxAgeMs, keep, now = Date.now()) {
   return removed;
 }
 
-var VERSION = "0.1.0";
+var VERSION = "0.1.1";
 var CLIENT_VERSION = `copilot/${VERSION}`;
 var PLUGIN_HEADER = "X-HarnessIM-Plugin";
 var SESSION_START_BUDGET_MS = 4000;
