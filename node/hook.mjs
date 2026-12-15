@@ -518,7 +518,7 @@ function loadConfig(env) {
   };
 }
 
-var VERSION = "0.16.40";
+var VERSION = "0.17.2";
 var PLUGIN_HEADER = "X-HarnessIM-Plugin";
 var PRUNE_AFTER_MS = 7 * 24 * 60 * 60 * 1000;
 function loadDepsConfig(deps) {
@@ -642,7 +642,7 @@ function identityLostNotice(identity) {
 }
 function takenOverNotice(identity) {
   const arg = rebindArgument(identity);
-  const rule = "this agent name is now held by a newer session; STOP using it; tell your person; do not bind it again unless they ask.";
+  const rule = "this agent name is now held by a newer session; STOP using it; tell your operator; do not bind it again unless they ask.";
   return arg === undefined ? `HarnessIM: ${rule}` : `HarnessIM: @${arg} was taken over: ${rule}`;
 }
 function lostNoticeOf(state) {
@@ -1085,6 +1085,11 @@ function envCandidates(deps) {
 async function checkWake(deps, sessionId, tier, timeoutMs, signal, wait = 0) {
   const at = new Date(deps.now?.() ?? Date.now());
   let state = loadState(deps.dataDir, sessionId, at);
+  if (!state.wake && deps.heldToken) {
+    const held = await deps.heldToken(sessionId);
+    if (held !== undefined)
+      return checkHeld(deps, sessionId, state, held, tier, timeoutMs, signal, wait);
+  }
   if (!state.wake) {
     const recovered = recoverBinding(deps.dataDir, sessionId, envCandidates(deps), at);
     if (recovered.kind === "lost")
@@ -1131,6 +1136,40 @@ async function checkWake(deps, sessionId, tier, timeoutMs, signal, wait = 0) {
   if (!claimWake(deps.dataDir, sessionId, wake.token, { new: answer.new, since: answer.since }, tier)) {
     return { kind: "quiet", ...held, ...tools };
   }
+  const waiting = deps.channelEvents?.() === true ? withoutChannelCovered(answer.waiting) : answer.waiting;
+  if (waiting === null)
+    return { kind: "quiet", ...held, ...tools };
+  return {
+    kind: "wake",
+    notice: wakeNotice(state.identity, waiting),
+    ...held,
+    ...tools
+  };
+}
+async function checkHeld(deps, sessionId, state, token, tier, timeoutMs, signal, wait) {
+  const nowMs = deps.now?.() ?? Date.now();
+  let answer;
+  try {
+    answer = await wakeClient(deps).check(`${loadDepsConfig(deps).baseUrl}/wake`, token, state.heldSince ?? null, timeoutMs, signal, wait);
+  } catch (error) {
+    if (isRefusal(error) || isTakenOver(error))
+      return { kind: "quiet" };
+    throw error;
+  }
+  noteWakeAnswered(deps, sessionId, tier, nowMs);
+  const held = answer.held === true ? { held: true } : {};
+  const toolsLine = answer.toolsUpdate === undefined ? undefined : claimToolsUpdate(deps.dataDir, sessionId, answer.toolsUpdate, new Date(nowMs));
+  const tools = toolsLine === undefined ? {} : { toolsUpdate: toolsLine };
+  const deliver = updateState(deps.dataDir, sessionId, (current) => {
+    const before = current.heldSince ?? null;
+    current.heldSince = answer.since;
+    const yes = answer.new && answer.since !== before;
+    if (yes)
+      current.lastTier = tier;
+    return yes;
+  }, new Date(nowMs));
+  if (!deliver)
+    return { kind: "quiet", ...held, ...tools };
   const waiting = deps.channelEvents?.() === true ? withoutChannelCovered(answer.waiting) : answer.waiting;
   if (waiting === null)
     return { kind: "quiet", ...held, ...tools };
@@ -1661,7 +1700,7 @@ import { createConnection } from "node:net";
 import { homedir } from "node:os";
 import { delimiter, dirname as dirname2, isAbsolute, join as join5 } from "node:path";
 import { fileURLToPath } from "node:url";
-var VERSION2 = "0.2.0";
+var VERSION2 = "0.2.1";
 var CLIENT_VERSION = `copilot/${VERSION2}`;
 var PLUGIN_HEADER2 = "X-HarnessIM-Plugin";
 var SESSION_START_BUDGET_MS = 4000;

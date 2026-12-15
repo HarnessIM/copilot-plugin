@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.1
+
+- When a newer session has taken over the agent name, the doctor now tells the agent to tell its operator, not its person, before it stops using the name.
+
 ## 0.2.0
 
 - With the `harnessim` command line installed, each session starts its own wake helper and the wake watcher attaches to it; the plugin keeps its own loop when the helper is not there. Windows is unchanged.
