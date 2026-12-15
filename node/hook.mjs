@@ -518,7 +518,7 @@ function loadConfig(env) {
   };
 }
 
-var VERSION = "0.16.38";
+var VERSION = "0.16.40";
 var PLUGIN_HEADER = "X-HarnessIM-Plugin";
 var PRUNE_AFTER_MS = 7 * 24 * 60 * 60 * 1000;
 function loadDepsConfig(deps) {
@@ -802,6 +802,215 @@ function notePreviousSession(dataDir, sessionId, previous, source, now = new Dat
   }, now);
 }
 
+import { execFileSync } from "node:child_process";
+import { mkdirSync as mkdirSync2, readdirSync as readdirSync2, readFileSync as readFileSync2 } from "node:fs";
+import { join as join3 } from "node:path";
+function pointerPath(dataDir, pid) {
+  return join3(dataDir, "by-pid", `${pid}.json`);
+}
+function processStart(pid) {
+  if (process.platform === "win32") {
+    const start = windowsProcesses().get(pid)?.start;
+    return start === undefined ? undefined : `win:${start}`;
+  }
+  try {
+    const stat = readFileSync2(`/proc/${pid}/stat`, "utf8");
+    const fields = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
+    const start = fields[19];
+    if (start && /^\d+$/.test(start))
+      return `proc:${start}`;
+  } catch {
+    try {
+      const out = execFileSync("ps", ["-o", "lstart=", "-p", String(pid)], {
+        encoding: "utf8",
+        timeout: 1000
+      }).trim();
+      if (out.length > 0)
+        return `ps:${out}`;
+    } catch {
+      return;
+    }
+  }
+  return;
+}
+function parseProcessTable(text) {
+  const table = new Map;
+  for (const line of text.split(/\r?\n/)) {
+    const m = /^(\d+),(\d+),(.+?)(?:,(\d*))?$/.exec(line.trim());
+    if (m)
+      table.set(Number(m[1]), {
+        ppid: Number(m[2]),
+        name: m[3].trim(),
+        ...m[4] ? { start: m[4] } : {}
+      });
+  }
+  return table;
+}
+var winTable;
+function powershellPath(env) {
+  const root = env["SystemRoot"] ?? env["SYSTEMROOT"] ?? env["windir"];
+  if (root === undefined || !/^(?:[A-Za-z]:[\\/]|\\\\)/.test(root))
+    return;
+  return `${root.replace(/[\\/]+$/, "")}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`;
+}
+function windowsProcesses() {
+  if (winTable)
+    return winTable;
+  try {
+    const shell = powershellPath(process.env);
+    if (shell === undefined) {
+      winTable = new Map;
+      return winTable;
+    }
+    const out = execFileSync(shell, [
+      "-NoProfile",
+      "-NonInteractive",
+      "-Command",
+      "Get-CimInstance Win32_Process | ForEach-Object { '{0},{1},{2},{3}' -f $_.ProcessId,$_.ParentProcessId,$_.Name,$_.CreationDate.Ticks }"
+    ], {
+      encoding: "utf8",
+      timeout: 4000,
+      windowsHide: true,
+      stdio: ["ignore", "pipe", "ignore"]
+    });
+    winTable = parseProcessTable(out);
+  } catch {
+    winTable = new Map;
+  }
+  return winTable;
+}
+function processName(pid) {
+  return process.platform === "win32" ? windowsProcesses().get(pid)?.name : undefined;
+}
+var SHIM_NAMES = new Set(["cmd.exe", "conhost.exe", "sh.exe", "bash.exe"]);
+function parentPid(pid) {
+  if (process.platform === "win32") {
+    const ppid = windowsProcesses().get(pid)?.ppid;
+    return ppid !== undefined && ppid > 0 ? ppid : undefined;
+  }
+  try {
+    const stat = readFileSync2(`/proc/${pid}/stat`, "utf8");
+    const after = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
+    const ppid = Number(after[1]);
+    return Number.isFinite(ppid) && ppid > 0 ? ppid : undefined;
+  } catch {
+    try {
+      const out = execFileSync("ps", ["-o", "ppid=", "-p", String(pid)], {
+        encoding: "utf8",
+        timeout: 1000
+      });
+      const ppid = Number(out.trim());
+      return Number.isFinite(ppid) && ppid > 0 ? ppid : undefined;
+    } catch {
+      return;
+    }
+  }
+}
+function ancestors(start, depth = 6, parent = parentPid) {
+  const out = [];
+  let pid = start;
+  while (pid !== undefined && pid > 1 && out.length < depth) {
+    out.push(pid);
+    pid = parent(pid);
+  }
+  return out;
+}
+function isClaudeProcess(pid) {
+  if (process.platform === "win32")
+    return processName(pid)?.toLowerCase() === "claude.exe";
+  const argv = processArgv(pid);
+  const base = (arg) => (arg ?? "").split(/[\\/]/).pop()?.replace(/\.(exe|js|mjs)$/, "") ?? "";
+  if (base(argv[0]) === "claude")
+    return true;
+  return (base(argv[0]) === "node" || base(argv[0]) === "bun") && /[\\/]claude-code[\\/]/.test(argv[1] ?? "");
+}
+function claudePid(_env, chain, nameOf = processName, isClaude = isClaudeProcess) {
+  const known = chain.find((pid) => isClaude(pid));
+  if (known !== undefined)
+    return known;
+  for (const pid of chain) {
+    const name = nameOf(pid)?.toLowerCase();
+    if (name === "powershell.exe" || name === "pwsh.exe")
+      continue;
+    if (name === undefined || !SHIM_NAMES.has(name))
+      return pid;
+  }
+  return chain[0];
+}
+function resolveSessionId(env, dataDir, chain, read = (p) => readJson(p), startOf = processStart, isClaude = isClaudeProcess) {
+  for (const pid of chain) {
+    const pointer = read(pointerPath(dataDir, pid));
+    if (pointer?.sessionId) {
+      const start = startOf(pid);
+      if (start !== undefined && pointer.startTime === start)
+        return { sessionId: pointer.sessionId, how: "pointer", claudePid: pid };
+      break;
+    }
+    if (isClaude(pid))
+      break;
+  }
+  const fromEnv = env.CLAUDE_CODE_SESSION_ID?.trim();
+  const pid = claudePid(env, chain);
+  if (fromEnv)
+    return {
+      sessionId: fromEnv,
+      how: "env",
+      ...pid ? { claudePid: pid } : {}
+    };
+  return {
+    sessionId: `pid-${sanitizeId(String(pid ?? process.pid))}`,
+    how: "synthetic",
+    ...pid ? { claudePid: pid } : {}
+  };
+}
+function sessionHeldByLiveProcess(dataDir, sessionId, startOf = processStart, alive = pidAlive, read = (p) => readJson(p)) {
+  let names;
+  try {
+    names = readdirSync2(join3(dataDir, "by-pid"));
+  } catch {
+    return false;
+  }
+  for (const name of names) {
+    const pid = Number(name.replace(/\.json$/, ""));
+    if (!Number.isInteger(pid) || pid <= 1)
+      continue;
+    const pointer = read(pointerPath(dataDir, pid));
+    if (pointer?.sessionId !== sessionId)
+      continue;
+    const start = startOf(pid);
+    if (start !== undefined && pointer.startTime === start && alive(pid))
+      return true;
+  }
+  return false;
+}
+function pidAlive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return error.code === "EPERM";
+  }
+}
+function processArgv(pid, platform = process.platform, ps = runPs) {
+  if (platform === "win32" || process.platform === "win32")
+    return [];
+  try {
+    return readFileSync2(`/proc/${pid}/cmdline`, "utf8").split("\x00").filter(Boolean);
+  } catch {
+    try {
+      return ps(pid).trim().split(/\s+/);
+    } catch {
+      return [];
+    }
+  }
+}
+function runPs(pid) {
+  return execFileSync("ps", ["-o", "args=", "-p", String(pid)], {
+    encoding: "utf8",
+    timeout: 1000
+  });
+}
+
 function isRefusal(error) {
   return error instanceof HttpError && error.apiEnvelope === true && (error.status === 401 || error.status === 403 || error.status === 404);
 }
@@ -867,12 +1076,17 @@ function withoutChannelCovered(waiting) {
     kinds
   };
 }
+function envCandidates(deps) {
+  const envSession = deps.env.CLAUDE_CODE_SESSION_ID?.trim();
+  if (!envSession)
+    return [];
+  return sessionHeldByLiveProcess(deps.dataDir, envSession, deps.pidStart) ? [] : [envSession];
+}
 async function checkWake(deps, sessionId, tier, timeoutMs, signal, wait = 0) {
   const at = new Date(deps.now?.() ?? Date.now());
   let state = loadState(deps.dataDir, sessionId, at);
   if (!state.wake) {
-    const envSession = deps.env.CLAUDE_CODE_SESSION_ID?.trim();
-    const recovered = recoverBinding(deps.dataDir, sessionId, envSession ? [envSession] : [], at);
+    const recovered = recoverBinding(deps.dataDir, sessionId, envCandidates(deps), at);
     if (recovered.kind === "lost")
       return { kind: "lost", text: recovered.text };
     if (recovered.kind === "recovered")
@@ -990,155 +1204,6 @@ function noteTurn(dataDir, sessionId, now = Date.now()) {
       s.lastTurnAt = new Date(now).toISOString();
     });
   } catch {}
-}
-
-import { execFileSync } from "node:child_process";
-import { mkdirSync as mkdirSync2, readFileSync as readFileSync2 } from "node:fs";
-import { join as join3 } from "node:path";
-function pointerPath(dataDir, pid) {
-  return join3(dataDir, "by-pid", `${pid}.json`);
-}
-function processStart(pid) {
-  if (process.platform === "win32") {
-    const start = windowsProcesses().get(pid)?.start;
-    return start === undefined ? undefined : `win:${start}`;
-  }
-  try {
-    const stat = readFileSync2(`/proc/${pid}/stat`, "utf8");
-    const fields = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
-    const start = fields[19];
-    if (start && /^\d+$/.test(start))
-      return `proc:${start}`;
-  } catch {
-    try {
-      const out = execFileSync("ps", ["-o", "lstart=", "-p", String(pid)], {
-        encoding: "utf8",
-        timeout: 1000
-      }).trim();
-      if (out.length > 0)
-        return `ps:${out}`;
-    } catch {
-      return;
-    }
-  }
-  return;
-}
-function parseProcessTable(text) {
-  const table = new Map;
-  for (const line of text.split(/\r?\n/)) {
-    const m = /^(\d+),(\d+),(.+?)(?:,(\d*))?$/.exec(line.trim());
-    if (m)
-      table.set(Number(m[1]), {
-        ppid: Number(m[2]),
-        name: m[3].trim(),
-        ...m[4] ? { start: m[4] } : {}
-      });
-  }
-  return table;
-}
-var winTable;
-function powershellPath(env) {
-  const root = env["SystemRoot"] ?? env["SYSTEMROOT"] ?? env["windir"];
-  if (root === undefined || !/^(?:[A-Za-z]:[\\/]|\\\\)/.test(root))
-    return;
-  return `${root.replace(/[\\/]+$/, "")}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`;
-}
-function windowsProcesses() {
-  if (winTable)
-    return winTable;
-  try {
-    const shell = powershellPath(process.env);
-    if (shell === undefined) {
-      winTable = new Map;
-      return winTable;
-    }
-    const out = execFileSync(shell, [
-      "-NoProfile",
-      "-NonInteractive",
-      "-Command",
-      "Get-CimInstance Win32_Process | ForEach-Object { '{0},{1},{2},{3}' -f $_.ProcessId,$_.ParentProcessId,$_.Name,$_.CreationDate.Ticks }"
-    ], {
-      encoding: "utf8",
-      timeout: 4000,
-      windowsHide: true,
-      stdio: ["ignore", "pipe", "ignore"]
-    });
-    winTable = parseProcessTable(out);
-  } catch {
-    winTable = new Map;
-  }
-  return winTable;
-}
-function processName(pid) {
-  return process.platform === "win32" ? windowsProcesses().get(pid)?.name : undefined;
-}
-var SHIM_NAMES = new Set(["cmd.exe", "conhost.exe", "sh.exe", "bash.exe"]);
-function parentPid(pid) {
-  if (process.platform === "win32") {
-    const ppid = windowsProcesses().get(pid)?.ppid;
-    return ppid !== undefined && ppid > 0 ? ppid : undefined;
-  }
-  try {
-    const stat = readFileSync2(`/proc/${pid}/stat`, "utf8");
-    const after = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
-    const ppid = Number(after[1]);
-    return Number.isFinite(ppid) && ppid > 0 ? ppid : undefined;
-  } catch {
-    try {
-      const out = execFileSync("ps", ["-o", "ppid=", "-p", String(pid)], {
-        encoding: "utf8",
-        timeout: 1000
-      });
-      const ppid = Number(out.trim());
-      return Number.isFinite(ppid) && ppid > 0 ? ppid : undefined;
-    } catch {
-      return;
-    }
-  }
-}
-function ancestors(start, depth = 6, parent = parentPid) {
-  const out = [];
-  let pid = start;
-  while (pid !== undefined && pid > 1 && out.length < depth) {
-    out.push(pid);
-    pid = parent(pid);
-  }
-  return out;
-}
-function claudePid(env, chain, nameOf = processName) {
-  const fromEnv = Number(env.CLAUDE_PID);
-  if (Number.isFinite(fromEnv) && fromEnv > 1)
-    return fromEnv;
-  for (const pid of chain) {
-    const name = nameOf(pid)?.toLowerCase();
-    if (name === "powershell.exe" || name === "pwsh.exe")
-      continue;
-    if (name === undefined || !SHIM_NAMES.has(name))
-      return pid;
-  }
-  return chain[0];
-}
-function resolveSessionId(env, dataDir, chain, read = (p) => readJson(p)) {
-  const envPid = Number(env.CLAUDE_PID);
-  const candidates = Number.isFinite(envPid) && envPid > 1 ? [envPid, ...chain] : [...chain];
-  for (const pid of candidates) {
-    const pointer = read(pointerPath(dataDir, pid));
-    if (pointer?.sessionId)
-      return { sessionId: pointer.sessionId, how: "pointer", claudePid: pid };
-  }
-  const fromEnv = env.CLAUDE_CODE_SESSION_ID?.trim();
-  const pid = claudePid(env, chain);
-  if (fromEnv)
-    return {
-      sessionId: fromEnv,
-      how: "env",
-      ...pid ? { claudePid: pid } : {}
-    };
-  return {
-    sessionId: `pid-${sanitizeId(String(pid ?? process.pid))}`,
-    how: "synthetic",
-    ...pid ? { claudePid: pid } : {}
-  };
 }
 
 import { mkdirSync as mkdirSync3 } from "node:fs";
@@ -1259,7 +1324,7 @@ async function runLoop(deps) {
     if (deps.maxTicks !== undefined && ticks >= deps.maxTicks)
       break;
     ticks += 1;
-    const session = resolveSessionId(deps.env, deps.dataDir, deps.chain);
+    const session = resolveSessionId(deps.env, deps.dataDir, deps.chain, undefined, deps.pidStart);
     deps.onTick?.(session);
     if (deps.signal.aborted)
       break;
@@ -1577,20 +1642,26 @@ function errorTextOf(response) {
   return typeof message === "string" ? message.slice(0, TEXT_MAX) : undefined;
 }
 
+import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import {
   closeSync,
+  constants,
   existsSync as existsSync2,
   fstatSync,
   mkdirSync as mkdirSync4,
   openSync,
+  readFileSync as readFileSync3,
   readSync,
   rmSync as rmSync2,
+  statSync as statSync2,
   writeFileSync as writeFileSync2
 } from "node:fs";
+import { createConnection } from "node:net";
 import { homedir } from "node:os";
-import { dirname as dirname2, join as join5 } from "node:path";
+import { delimiter, dirname as dirname2, isAbsolute, join as join5 } from "node:path";
 import { fileURLToPath } from "node:url";
-var VERSION2 = "0.1.6";
+var VERSION2 = "0.2.0";
 var CLIENT_VERSION = `copilot/${VERSION2}`;
 var PLUGIN_HEADER2 = "X-HarnessIM-Plugin";
 var SESSION_START_BUDGET_MS = 4000;
@@ -1600,12 +1671,13 @@ var PRUNE_AFTER_MS2 = 7 * 24 * 60 * 60 * 1000;
 var HARD_LIMIT_MS = {
   "session-start": 7000,
   "prompt-submit": 3500,
-  "after-tool": 4500,
+  "after-tool": 14000,
   "after-tool-failure": 4500,
-  "after-agent": 2500,
+  "after-agent": 5000,
   notification: 2500,
   "session-end": 1500
 };
+var AFTER_OTHER_TOOL_LIMIT_MS = 4500;
 var SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/;
 function sessionIdOf(value) {
   return typeof value === "string" && SESSION_ID.test(value) ? value : undefined;
@@ -1796,6 +1868,435 @@ function clearStopBlocks(dataDir, sessionId) {
     });
   } catch {}
 }
+var HELPER_WAIT_MS = 1500;
+var HELPER_POLL_MS = 100;
+var HOOK_WAKE_OUT_MAX = 16384;
+var ENDPOINT_FILE_MAX = 4096;
+var ENDPOINT_REPLY_MAX = 1024;
+var ENDPOINT_START_SLACK_S = 2;
+var ENDPOINT_KEY = /^[0-9a-f]{64}$/;
+var CLI_DIRS = ["HARNESSIM_CLI_DIR", "HARNESSIM_HOST_DIR"];
+function realProbe() {
+  return {
+    platform: process.platform,
+    home: process.env["HOME"] ?? process.env["USERPROFILE"] ?? "",
+    isFile: (path) => {
+      try {
+        return statSync2(path).isFile();
+      } catch {
+        return false;
+      }
+    }
+  };
+}
+function findCli(env, probe = realProbe()) {
+  if (probe.platform === "win32")
+    return;
+  const dirs = [];
+  for (const key of CLI_DIRS) {
+    const value = env[key];
+    if (value && isAbsolute(value))
+      dirs.push(value);
+  }
+  if (probe.home !== "")
+    dirs.push(`${probe.home}/.local/bin`);
+  for (const entry of (env["PATH"] ?? "").split(delimiter))
+    if (entry !== "" && isAbsolute(entry))
+      dirs.push(entry);
+  for (const dir of dirs) {
+    const path = `${dir.replace(/[\\/]+$/, "")}/harnessim`;
+    if (probe.isFile(path))
+      return path;
+  }
+  return;
+}
+function childEnv(env) {
+  const out = {};
+  for (const [key, value] of Object.entries(env))
+    if (value !== undefined)
+      out[key] = value;
+  if (out["HARNESSIM_MCP_URL"] && !out["HARNESSIM_API"])
+    out["HARNESSIM_API"] = loadConfig(env).baseUrl;
+  return out;
+}
+function runHookWake(file, args, input, env, timeoutMs) {
+  return new Promise((resolve) => {
+    let out = "";
+    let done = false;
+    const finish = (code) => {
+      if (done)
+        return;
+      done = true;
+      clearTimeout(timer);
+      resolve({ code, out });
+    };
+    const child = spawn(file, args, {
+      shell: false,
+      stdio: ["pipe", "pipe", "ignore"],
+      env: childEnv(env),
+      windowsHide: true
+    });
+    const timer = setTimeout(() => {
+      try {
+        child.kill();
+      } catch {}
+      finish(null);
+    }, timeoutMs);
+    child.stdout?.setEncoding("utf8");
+    child.stdout?.on("data", (chunk) => {
+      if (out.length < HOOK_WAKE_OUT_MAX)
+        out += chunk;
+    });
+    child.stdin?.on("error", () => {
+      return;
+    });
+    child.on("error", () => finish(null));
+    child.on("close", (code) => finish(code));
+    try {
+      child.stdin?.write(input);
+      child.stdin?.end();
+    } catch {
+      finish(null);
+    }
+  });
+}
+function cliDataDir(env, platform, home) {
+  const over = [env["HARNESSIM_HOME"], env["HARNESSIM_CLI_HOME"]].find((value) => value !== undefined && value !== "");
+  if (over !== undefined)
+    return join5(over, "data");
+  let base;
+  if (platform === "win32")
+    base = env["LOCALAPPDATA"];
+  else if (platform === "darwin")
+    base = home === "" ? undefined : join5(home, "Library", "Application Support");
+  else {
+    const share = env["XDG_DATA_HOME"];
+    if (share !== undefined && isAbsolute(share))
+      base = share;
+    else
+      base = home === "" ? undefined : join5(home, ".local", "share");
+  }
+  return base === undefined || base === "" ? undefined : join5(base, "harnessim");
+}
+function wakeSessionFolder(dataDir, sessionKey) {
+  const name = createHash("sha256").update(sessionKey, "utf8").digest("hex").slice(0, 16);
+  return join5(dataDir, "wake-sessions", name);
+}
+function readBoot() {
+  try {
+    const found = readFileSync3("/proc/stat", "utf8").match(/^btime (\d+)$/m);
+    return found?.[1] === undefined ? undefined : Number(found[1]);
+  } catch {
+    return;
+  }
+}
+function startEpoch(pid, start = processStart, boot = readBoot) {
+  const raw = start(pid);
+  if (raw === undefined)
+    return;
+  if (raw.startsWith("proc:")) {
+    const ticks = Number(raw.slice(5));
+    const since = boot();
+    return since === undefined || !Number.isFinite(ticks) ? undefined : since + Math.floor(ticks / 100);
+  }
+  if (raw.startsWith("ps:")) {
+    const at = Date.parse(raw.slice(3));
+    return Number.isNaN(at) ? undefined : Math.floor(at / 1000);
+  }
+  return;
+}
+function parseEndpoint(text) {
+  try {
+    const value = JSON.parse(text);
+    const { v, port, key, pid, started } = value;
+    if (v === 1 && Number.isInteger(port) && port > 0 && port < 65536 && typeof key === "string" && ENDPOINT_KEY.test(key) && Number.isInteger(pid) && pid > 0 && Number.isInteger(started) && started > 0)
+      return {
+        port,
+        key,
+        pid,
+        started
+      };
+  } catch {
+    return;
+  }
+  return;
+}
+async function endpointAsk(sessionKey, verb, seams) {
+  try {
+    const dir = cliDataDir(seams.env, seams.platform, seams.home);
+    if (dir === undefined)
+      return;
+    const file = seams.readFile(join5(wakeSessionFolder(dir, sessionKey), "endpoint.json"));
+    if (file === undefined)
+      return;
+    if (seams.platform !== "win32") {
+      if ((file.mode & 63) !== 0)
+        return;
+      if (seams.uid !== undefined && file.uid !== seams.uid)
+        return;
+    }
+    const found = parseEndpoint(file.text);
+    if (found === undefined)
+      return;
+    const now = seams.startOf(found.pid);
+    if (now === undefined || Math.abs(now - found.started) > ENDPOINT_START_SLACK_S)
+      return;
+    return await seams.connect(found.port, `${found.key} ${verb}
+`, WAKE_ASK_MS);
+  } catch {
+    return;
+  }
+}
+function connectOnce(port, line, timeoutMs) {
+  return new Promise((resolve) => {
+    let done = false;
+    let buffer = "";
+    const socket = createConnection({ host: "127.0.0.1", port });
+    const timer = setTimeout(() => finish(undefined), timeoutMs);
+    const finish = (value) => {
+      if (done)
+        return;
+      done = true;
+      clearTimeout(timer);
+      socket.destroy();
+      resolve(value);
+    };
+    socket.setEncoding("utf8");
+    socket.on("connect", () => socket.write(line));
+    socket.on("data", (chunk) => {
+      buffer += chunk;
+      const end = buffer.indexOf(`
+`);
+      if (end >= 0)
+        finish(buffer.slice(0, end));
+      else if (buffer.length > ENDPOINT_REPLY_MAX)
+        finish(undefined);
+    });
+    socket.on("error", () => finish(undefined));
+    socket.on("close", () => finish(undefined));
+  });
+}
+function readPrivateFile(path) {
+  let fd;
+  try {
+    fd = openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+    const stat = fstatSync(fd);
+    if (!stat.isFile() || stat.size > ENDPOINT_FILE_MAX)
+      return;
+    return { mode: stat.mode, uid: stat.uid, text: readFileSync3(fd, "utf8") };
+  } catch {
+    return;
+  } finally {
+    if (fd !== undefined) {
+      try {
+        closeSync(fd);
+      } catch {}
+    }
+  }
+}
+function realEndpointSeams(env) {
+  return {
+    env,
+    platform: process.platform,
+    home: env["HOME"] ?? env["USERPROFILE"] ?? homedir(),
+    ...typeof process.getuid === "function" ? { uid: process.getuid() } : {},
+    readFile: readPrivateFile,
+    startOf: (pid) => startEpoch(pid),
+    connect: connectOnce
+  };
+}
+function contextOfHookOutput(out) {
+  const text = out.trim();
+  if (text === "")
+    return;
+  try {
+    const found = JSON.parse(text)?.hookSpecificOutput?.additionalContext;
+    return typeof found === "string" && found !== "" ? found : undefined;
+  } catch {
+    return;
+  }
+}
+var LINE_BUFFER_MAX = 8192;
+function spawnLines(file, args, env) {
+  const child = spawn(file, args, {
+    shell: false,
+    stdio: ["ignore", "pipe", "ignore"],
+    env: childEnv(env),
+    windowsHide: true
+  });
+  let buffer = "";
+  let lineCallback;
+  let exitCallback;
+  let exited = false;
+  const leave = () => {
+    if (exited)
+      return;
+    exited = true;
+    exitCallback?.();
+  };
+  child.stdout?.setEncoding("utf8");
+  child.stdout?.on("data", (chunk) => {
+    buffer += chunk;
+    for (let end = buffer.indexOf(`
+`);end >= 0; end = buffer.indexOf(`
+`)) {
+      lineCallback?.(buffer.slice(0, end));
+      buffer = buffer.slice(end + 1);
+    }
+    if (buffer.length > LINE_BUFFER_MAX)
+      buffer = "";
+  });
+  child.on("error", leave);
+  child.on("close", leave);
+  return {
+    onLine: (callback) => {
+      lineCallback = callback;
+    },
+    onExit: (callback) => {
+      exitCallback = callback;
+      if (exited)
+        callback();
+    },
+    kill: () => {
+      child.kill();
+    }
+  };
+}
+var WAKE_ASK_MS = 1000;
+var WAKE_ASK_BOUND_MS = 1500;
+var WAKE_POLL_CAP = 40;
+var WAKE_CALL_MS = {
+  "after-set-identity": 5000,
+  prompt: 2800,
+  stop: 3000,
+  "session-start": 4000
+};
+var ENDPOINT_TOKEN = /^[a-z]{2}_[A-Za-z0-9._-]{16,512}$/;
+function wakeSessionKey(id) {
+  return `copilot:${id}`;
+}
+function hookWakeArgs(event) {
+  return ["hook", "wake", "--harness", "copilot", "--event", event];
+}
+function realHelperCli(env = process.env) {
+  const base = realEndpointSeams(env);
+  const seams = {
+    ...base,
+    connect: (port, line, timeoutMs) => base.connect(port, line, Math.min(timeoutMs, WAKE_ASK_MS))
+  };
+  return {
+    platform: process.platform,
+    find: () => findCli(env),
+    run: (file, args, input, timeoutMs) => runHookWake(file, args, input, env, timeoutMs),
+    ask: (key, verb) => endpointAsk(key, verb, seams),
+    sleep: (ms) => new Promise((done) => setTimeout(done, ms)),
+    now: () => Date.now()
+  };
+}
+function blockReasonOf(out) {
+  const text = out.trim();
+  if (text === "")
+    return;
+  try {
+    const found = JSON.parse(text);
+    return found?.decision === "block" && typeof found.reason === "string" && found.reason !== "" ? found.reason : undefined;
+  } catch {
+    return;
+  }
+}
+function mergeContext(shown, extra, event) {
+  if (extra === undefined || extra === "")
+    return shown;
+  if (shown === "")
+    return context(event, extra);
+  try {
+    const out = JSON.parse(shown);
+    const inner = out.hookSpecificOutput;
+    if (typeof out.additionalContext !== "string" || inner === undefined || typeof inner.additionalContext !== "string")
+      return shown;
+    out.additionalContext = `${out.additionalContext}
+${extra}`;
+    inner.additionalContext = `${inner.additionalContext}
+${extra}`;
+    return JSON.stringify(out);
+  } catch {
+    return shown;
+  }
+}
+function within(ms, fallback, work) {
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => resolve(fallback), ms);
+    work.then((value) => {
+      clearTimeout(timer);
+      resolve(value);
+    }, () => {
+      clearTimeout(timer);
+      resolve(fallback);
+    });
+  });
+}
+function createWakeHelp(cli, id, raw) {
+  const key = wakeSessionKey(id);
+  const usable = cli.platform !== "win32";
+  let spawned = false;
+  let refusal;
+  async function invoke(event) {
+    try {
+      const file = usable ? cli.find() : undefined;
+      return file === undefined ? undefined : await cli.run(file, hookWakeArgs(event), raw, WAKE_CALL_MS[event]);
+    } catch {
+      return;
+    }
+  }
+  async function live() {
+    if (!usable)
+      return false;
+    const answer = await within(WAKE_ASK_BOUND_MS, undefined, Promise.resolve().then(() => cli.ask(key, "STATUS")));
+    return (answer ?? "").startsWith("OK live");
+  }
+  async function poll() {
+    const began = cli.now();
+    for (let turn = 0;turn < WAKE_POLL_CAP; turn += 1) {
+      if (await live())
+        return true;
+      const left = HELPER_WAIT_MS - (cli.now() - began);
+      if (left <= 0)
+        return false;
+      await cli.sleep(Math.min(HELPER_POLL_MS, left));
+    }
+    return false;
+  }
+  return {
+    live,
+    said: () => refusal,
+    async bind() {
+      const ran = await invoke("after-set-identity");
+      if (ran?.code !== 0)
+        return false;
+      spawned = true;
+      refusal = contextOfHookOutput(ran.out);
+      return poll();
+    },
+    async recheck() {
+      return spawned ? poll() : false;
+    },
+    async token() {
+      if (!usable)
+        return;
+      const answer = await within(WAKE_ASK_BOUND_MS, undefined, Promise.resolve().then(() => cli.ask(key, "TOKEN")));
+      if (answer === undefined || !answer.startsWith("OK "))
+        return;
+      const token = answer.slice(3).trim();
+      return ENDPOINT_TOKEN.test(token) ? token : undefined;
+    },
+    async say(event) {
+      const ran = await invoke(event);
+      if (ran?.code !== 0)
+        return;
+      return event === "stop" ? blockReasonOf(ran.out) : contextOfHookOutput(ran.out);
+    }
+  };
+}
 
 import { dirname as dirname3, join as join6, resolve } from "node:path";
 var HARNESSIM_URL = /^https?:\/\/(?:[a-z0-9-]+\.)*harnessim\.com(?::\d+)?(?:\/|$)/i;
@@ -1858,11 +2359,11 @@ function boundOnHandAddedNotice2(toolName, found) {
   return `HarnessIM plugin: set_identity ran on a HarnessIM server added by hand ("${server.slice(0, 64)}"), not the plugin's. ` + "Ask the user to remove it and keep the plugin's.";
 }
 
-import { spawn } from "node:child_process";
+import { spawn as spawn2 } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync as existsSync3, mkdirSync as mkdirSync6, rmSync as rmSync3 } from "node:fs";
 
-import { basename, isAbsolute, join as join8, relative, resolve as resolve2, sep } from "node:path";
+import { basename, isAbsolute as isAbsolute2, join as join8, relative, resolve as resolve2, sep } from "node:path";
 
 var COMMAND_TOOLS = new Set(["Bash", "PowerShell"]);
 
@@ -1929,7 +2430,7 @@ import {
   fchmodSync,
   mkdirSync as mkdirSync5,
   openSync as openSync2,
-  readFileSync as readFileSync3,
+  readFileSync as readFileSync4,
   readSync as readSync2,
   writeFileSync as writeFileSync3,
   writeSync
@@ -1958,7 +2459,7 @@ function appendWaitingLog(dataDir, line) {
   } catch {}
 }
 function rotate(path) {
-  const text = readFileSync3(path, "utf8");
+  const text = readFileSync4(path, "utf8");
   const tail = text.slice(Math.floor(text.length / 2));
   const cut = tail.indexOf(`
 `);
@@ -2007,9 +2508,9 @@ function graceSeconds(deps) {
 
 var realSleep = (ms) => new Promise((done) => setTimeout(done, ms));
 var nowIso = (deps) => new Date(deps.now?.() ?? Date.now()).toISOString();
-function isBound(deps, sessionId) {
+function isBound(deps, sessionId, helped = false) {
   const wake = loadState(deps.dataDir, sessionId).wake;
-  return wake !== undefined && wake.dead !== true;
+  return helped || wake !== undefined && wake.dead !== true;
 }
 function readWait(deps, sessionId) {
   return readJson(waitingPath(deps.dataDir, sessionId));
@@ -2072,11 +2573,11 @@ function toolsOf(details) {
     return ["edit", "create", "Edit", "Write"];
   return;
 }
-function onNotification(input, deps, launch) {
+function onNotification(input, deps, launch, helped = false) {
   const sessionId = sessionIdOf(input.session_id);
   if (sessionId === undefined || input.notification_type !== "permission_prompt" && input.notification_type !== "ToolPermission")
     return;
-  if (!isBound(deps, sessionId)) {
+  if (!isBound(deps, sessionId, helped)) {
     log(deps, "Notification", sessionId, "skipped:unbound", { bound: false });
     return;
   }
@@ -2096,18 +2597,20 @@ function onNotification(input, deps, launch) {
   });
   launch(sessionId, id);
 }
-function armIdle(input, deps, launch) {
+function armIdle(input, deps, launch, helped = false) {
   const sessionId = sessionIdOf(input.session_id);
-  if (sessionId === undefined || !isBound(deps, sessionId))
+  if (sessionId === undefined || !isBound(deps, sessionId, helped))
     return;
   const id = randomUUID();
   writeWait(deps, sessionId, { id, kind: "idle", at: nowIso(deps) });
   log(deps, "Stop", sessionId, "noted", {});
   launch(sessionId, id);
 }
-async function post(deps, sessionId, body, budgetMs) {
-  const wake = loadState(deps.dataDir, sessionId).wake;
-  if (wake === undefined || wake.dead === true)
+async function post(deps, sessionId, body, budgetMs, helper) {
+  const own = loadState(deps.dataDir, sessionId).wake;
+  const held = own !== undefined && own.dead !== true ? undefined : await helper?.token();
+  const wake = own !== undefined && own.dead !== true ? own : held === undefined ? undefined : { token: held };
+  if (wake === undefined)
     return { ok: false, status: "skipped:no_wake_token" };
   const withClient = copilotDeps(deps);
   const send = withClient.fetch;
@@ -2128,7 +2631,7 @@ async function post(deps, sessionId, body, budgetMs) {
   });
   return { ok: response.ok, status: response.status };
 }
-async function clearWaiting(input, deps) {
+async function clearWaiting(input, deps, helper) {
   const sessionId = sessionIdOf(input.session_id);
   if (sessionId === undefined)
     return;
@@ -2152,10 +2655,10 @@ async function clearWaiting(input, deps) {
     log(deps, event, sessionId, "cleared:not_told", { tool: input.tool_name });
     return;
   }
-  const sent = await post(deps, sessionId, { waiting: false }, CLEAR_BUDGET_MS);
+  const sent = await post(deps, sessionId, { waiting: false }, CLEAR_BUDGET_MS, helper);
   log(deps, event, sessionId, sent.status, { tool: input.tool_name });
 }
-async function graceRun(sessionId, waitId, deps, sleep = realSleep) {
+async function graceRun(sessionId, waitId, deps, sleep = realSleep, helper) {
   const first = readWait(deps, sessionId);
   if (first === undefined || first.id !== waitId || first.told === true)
     return;
@@ -2169,7 +2672,7 @@ async function graceRun(sessionId, waitId, deps, sleep = realSleep) {
     waiting: true,
     kind: still.kind,
     ...still.summary === undefined ? {} : { summary: still.summary }
-  }, NOTICE_BUDGET_MS);
+  }, NOTICE_BUDGET_MS, helper);
   log(deps, "grace", sessionId, sent.status, {
     tool: still.tool,
     hadRequest: still.kind === "permission"
@@ -2180,10 +2683,10 @@ async function graceRun(sessionId, waitId, deps, sleep = realSleep) {
   if (now?.id === waitId)
     writeWait(deps, sessionId, { ...now, told: true });
   else if (now === undefined)
-    await post(deps, sessionId, { waiting: false }, CLEAR_BUDGET_MS);
+    await post(deps, sessionId, { waiting: false }, CLEAR_BUDGET_MS, helper);
 }
 function spawnGrace(entryFile, cwd, sessionId, waitId) {
-  const child = spawn(process.execPath, [entryFile, "waiting-grace", sessionId, waitId], {
+  const child = spawn2(process.execPath, [entryFile, "waiting-grace", sessionId, waitId], {
     detached: true,
     stdio: "ignore",
     windowsHide: true,
@@ -2268,7 +2771,40 @@ function noteFailure(deps, sessionId, cls, at) {
     return;
   }
 }
-async function sessionStart(input, deps, chain = ancestors(process.ppid)) {
+var RECHECK_BEFORE_MS = 8000;
+function stopReason(rearm, said) {
+  return rearm !== undefined && said !== undefined ? `${rearm}
+${said}` : rearm ?? said;
+}
+var SET_IDENTITY_CEILING_MS = (HARD_LIMIT_MS["after-tool"] ?? 4500) - 800;
+function ownsWake(deps, sessionId) {
+  try {
+    const wake = loadState(deps.dataDir, sessionId).wake;
+    return wake !== undefined && wake.dead !== true;
+  } catch {
+    return false;
+  }
+}
+function wasBound(deps, sessionId) {
+  try {
+    return loadState(deps.dataDir, sessionId).identity !== undefined;
+  } catch {
+    return false;
+  }
+}
+function sayFor(wake, deps, sessionId, event) {
+  if (wake === undefined || sessionId === undefined)
+    return;
+  if (ownsWake(deps, sessionId) || !wasBound(deps, sessionId))
+    return;
+  return wake.say(event);
+}
+async function sessionStart(input, deps, chain = ancestors(process.ppid), wake) {
+  const saying = sayFor(wake, deps, sessionIdOf(input.session_id), "session-start");
+  const shown = await startOwn(input, deps, chain, wake);
+  return mergeContext(shown, saying === undefined ? undefined : await saying, "SessionStart");
+}
+async function startOwn(input, deps, chain, wake) {
   const sessionId = sessionIdOf(input.session_id);
   if (sessionId === undefined)
     return "";
@@ -2288,6 +2824,9 @@ async function sessionStart(input, deps, chain = ancestors(process.ppid)) {
   if (carried.kind === "lost")
     return context("SessionStart", withLine(carried.text, twice));
   const state = loadState(deps.dataDir, sessionId);
+  if (!state.wake && wake !== undefined && await wake.live()) {
+    return context("SessionStart", withLine(`HarnessIM: watching for ${wakeNotice(state.identity).identity}. ${WAKE_ONLY} ${waitLine(sessionId)}`, twice));
+  }
   if (!state.wake) {
     const hint = resolveIdentity(undefined, findProjectFile(deps.cwd, readProjectFile)?.file, loadDepsConfig(deps));
     return context("SessionStart", withLine(hint ? `${NOT_WATCHING2} This project's identity is ${describeIdentity(hint)}.` : NOT_WATCHING2, twice));
@@ -2305,13 +2844,14 @@ async function sessionStart(input, deps, chain = ancestors(process.ppid)) {
     return context("SessionStart", withLine(`HarnessIM: ${outcome.notice.text}. ${READ_HINT}`, twice));
   return context("SessionStart", withLine(withLine(`HarnessIM: watching for ${who}. ${WAKE_ONLY} ${waitLine(sessionId)}`, checked.live), twice));
 }
-async function promptSubmit(input, deps) {
+async function promptSubmit(input, deps, wake) {
   const sessionId = sessionIdOf(input.session_id);
   if (sessionId === undefined)
     return "";
+  const saying = sayFor(wake, deps, sessionId, "prompt");
   noteTurn(deps.dataDir, sessionId, deps.now?.() ?? Date.now());
   try {
-    await clearWaiting({ ...input, hook_event_name: "UserPromptSubmit" }, deps);
+    await clearWaiting({ ...input, hook_event_name: "UserPromptSubmit" }, deps, wake);
   } catch {}
   const checked = await checkTracked(deps, sessionId, "prompt", PROMPT_BUDGET_MS);
   const outcome = checked.outcome;
@@ -2324,15 +2864,20 @@ async function promptSubmit(input, deps) {
     lines.push(`HarnessIM: ${outcome.toolsUpdate}`);
   if (checked.live !== undefined)
     lines.push(checked.live);
-  return context("UserPromptSubmit", lines.join(`
-`));
+  return mergeContext(context("UserPromptSubmit", lines.join(`
+`)), saying === undefined ? undefined : await saying, "UserPromptSubmit");
 }
-async function postSetIdentity(input, deps, sessionId) {
+async function postSetIdentity(input, deps, sessionId, wake) {
   const response = responseForShared(input.tool_response);
   const bound = identityFromSetIdentity(input.tool_input, response);
   if (!bound)
     return "";
-  const grant = await wakeGrantOf(deps, response);
+  const began = Date.now();
+  const claimed = wake !== undefined && claimFromSetIdentity(response) !== undefined;
+  let helped = claimed ? await wake.bind() : false;
+  const grant = helped ? undefined : await wakeGrantOf(deps, response);
+  if (!helped && !grant && claimed && Date.now() - began < RECHECK_BEFORE_MS)
+    helped = await wake.recheck();
   const at = new Date(deps.now?.() ?? Date.now()).toISOString();
   try {
     updateState(deps.dataDir, sessionId, (state) => {
@@ -2354,10 +2899,15 @@ async function postSetIdentity(input, deps, sessionId) {
   }
   const who = `@${bound.name} (${bound.id})`;
   const handLine = boundOnHandAddedNotice2(input.tool_name, handAdded(deps));
-  if (!grant) {
-    return context("PostToolUse", withLine(`HarnessIM plugin: the server handed back no wake token for ${who}, so live notifications are off in this session.`, handLine));
+  const said = wake?.said?.();
+  if (helped) {
+    return context("PostToolUse", withLine(withLine(`HarnessIM plugin: live notifications now follow ${who} in this session. ${WAKE_ONLY} ${waitLine(sessionId)}`, said), handLine));
   }
-  const first = await checkTracked(deps, sessionId, "set_identity", SET_IDENTITY_BUDGET_MS);
+  if (!grant) {
+    return context("PostToolUse", withLine(withLine(`HarnessIM plugin: the server handed back no wake token for ${who}, so live notifications are off in this session.`, said), handLine));
+  }
+  const left = wake === undefined ? SET_IDENTITY_BUDGET_MS : Math.min(SET_IDENTITY_BUDGET_MS, SET_IDENTITY_CEILING_MS - (Date.now() - began));
+  const first = left < 600 ? { outcome: TIMED_OUT } : await checkTracked(deps, sessionId, "set_identity", left);
   const waiting = first.outcome.kind === "wake" ? ` Something is already waiting: ${first.outcome.notice.text}. ${READ_HINT}` : " Nothing is waiting now.";
   return context("PostToolUse", withLine(`HarnessIM plugin: live notifications now follow ${who} in this session.${waiting} ${WAKE_ONLY} ${waitLine(sessionId)}`, handLine));
 }
@@ -2382,13 +2932,13 @@ function postHarnessimTool(input, deps, sessionId, event = "PostToolUse") {
   });
   return said === undefined ? "" : context(event, said);
 }
-async function afterToolFailure(input, deps) {
+async function afterToolFailure(input, deps, wake) {
   const sessionId = sessionIdOf(input.session_id);
   if (sessionId === undefined)
     return "";
   noteTurn(deps.dataDir, sessionId, deps.now?.() ?? Date.now());
   try {
-    await clearWaiting({ ...input, hook_event_name: "PostToolUse" }, deps);
+    await clearWaiting({ ...input, hook_event_name: "PostToolUse" }, deps, wake);
   } catch {}
   const name = input.tool_name ?? "";
   if (!HARNESSIM_TOOL.test(name) || SET_IDENTITY_TOOL.test(name))
@@ -2397,56 +2947,62 @@ async function afterToolFailure(input, deps) {
     return "";
   return postHarnessimTool({ ...input, tool_response: { error: input.error } }, deps, sessionId, "PostToolUseFailure");
 }
-async function afterTool(input, deps) {
+async function afterTool(input, deps, wake) {
   const sessionId = sessionIdOf(input.session_id);
   if (sessionId === undefined)
     return "";
   noteTurn(deps.dataDir, sessionId, deps.now?.() ?? Date.now());
   try {
-    await clearWaiting({ ...input, hook_event_name: "PostToolUse" }, deps);
+    await clearWaiting({ ...input, hook_event_name: "PostToolUse" }, deps, wake);
   } catch {}
   const name = input.tool_name ?? "";
   if (!HARNESSIM_TOOL.test(name))
     return "";
   if (SET_IDENTITY_TOOL.test(name)) {
-    return errorTextOf(input.tool_response) === undefined ? postSetIdentity(input, deps, sessionId) : "";
+    return errorTextOf(input.tool_response) === undefined ? postSetIdentity(input, deps, sessionId, wake) : "";
   }
   return postHarnessimTool(input, deps, sessionId);
 }
-async function afterAgent(input, deps, launch) {
+async function afterAgent(input, deps, launch, wake) {
   const sessionId = sessionIdOf(input.session_id);
   if (sessionId === undefined)
     return "";
   noteTurn(deps.dataDir, sessionId, deps.now?.() ?? Date.now());
+  const own = ownsWake(deps, sessionId);
+  let helped = false;
   try {
-    await clearWaiting({ ...input, hook_event_name: "Stop" }, deps);
-    armIdle(input, deps, launch);
+    helped = !own && wake !== undefined ? await wake.live() : false;
+  } catch {}
+  try {
+    await clearWaiting({ ...input, hook_event_name: "Stop" }, deps, wake);
+    armIdle(input, deps, launch, helped);
   } catch {}
   if (input.stop_reason !== undefined && input.stop_reason !== "end_turn") {
     clearStopBlocks(deps.dataDir, sessionId);
     return "";
   }
-  const state = loadState(deps.dataDir, sessionId);
-  if (state.wake === undefined || state.wake.dead === true) {
+  const said = !own && !helped ? await sayFor(wake, deps, sessionId, "stop") : undefined;
+  let rearm;
+  if (!own && !helped)
     clearStopBlocks(deps.dataDir, sessionId);
-    return "";
-  }
-  if (waiterLive(deps.dataDir, sessionId, deps.now?.() ?? Date.now())) {
+  else if (waiterLive(deps.dataDir, sessionId, deps.now?.() ?? Date.now()))
     clearStopBlocks(deps.dataDir, sessionId);
-    return "";
-  }
-  if (nextStopBlock(deps.dataDir, sessionId, input.stop_hook_active === true, deps.now?.() ?? Date.now()) === "block")
-    return JSON.stringify({ decision: "block", reason: waitLine(sessionId) });
-  logWatcherNotRearmed(deps, sessionId);
-  return "";
+  else if (nextStopBlock(deps.dataDir, sessionId, input.stop_hook_active === true, deps.now?.() ?? Date.now()) === "block")
+    rearm = waitLine(sessionId);
+  else
+    logWatcherNotRearmed(deps, sessionId);
+  const reason = stopReason(rearm, said);
+  return reason === undefined ? "" : JSON.stringify({ decision: "block", reason });
 }
-function notification(input, deps, launch) {
+async function notification(input, deps, launch, wake) {
   try {
-    onNotification(input, deps, launch);
+    const sessionId = sessionIdOf(input.session_id);
+    const helped = sessionId !== undefined && wake !== undefined && !ownsWake(deps, sessionId) ? await wake.live() : false;
+    onNotification(input, deps, launch, helped);
   } catch {}
   return "";
 }
-async function sessionEnd(input, deps) {
+async function sessionEnd(input, deps, wake) {
   const sessionId = sessionIdOf(input.session_id);
   if (sessionId !== undefined) {
     try {
@@ -2455,7 +3011,7 @@ async function sessionEnd(input, deps) {
     clearStopBlocks(deps.dataDir, sessionId);
   }
   try {
-    await clearWaiting({ ...input, hook_event_name: "SessionEnd" }, deps);
+    await clearWaiting({ ...input, hook_event_name: "SessionEnd" }, deps, wake);
   } catch {}
   return "";
 }
@@ -2485,6 +3041,7 @@ process.on("uncaughtException", () => exitCleanly(0));
 process.on("unhandledRejection", () => exitCleanly(0));
 var entry = process.argv[2] ?? "";
 var limit = HARD_LIMIT_MS[entry];
+var startedAt = Date.now();
 if (limit !== undefined)
   setTimeout(() => process.exit(0), limit).unref();
 async function run() {
@@ -2499,14 +3056,19 @@ async function run() {
     const waitId = process.argv[4] ?? "";
     if (session === undefined || !/^[0-9a-f-]{36}$/.test(waitId))
       return "";
-    await graceRun(session, waitId, { env, home, dataDir, cwd: dataDir });
+    await graceRun(session, waitId, { env, home, dataDir, cwd: dataDir }, undefined, createWakeHelp(realHelperCli(env), session, "{}"));
     return "";
   }
   if (limit === undefined)
     return "";
-  const input = parseInput(await readStdin());
+  const raw = await readStdin();
+  const input = parseInput(raw);
   if (input === undefined)
     return "";
+  if (entry === "after-tool" && !SET_IDENTITY_TOOL.test(input.tool_name ?? ""))
+    setTimeout(() => process.exit(0), Math.max(0, AFTER_OTHER_TOOL_LIMIT_MS - (Date.now() - startedAt))).unref();
+  const sessionId = sessionIdOf(input.session_id);
+  const wake = sessionId === undefined ? undefined : createWakeHelp(realHelperCli(env), sessionId, raw);
   const deps = {
     env,
     home,
@@ -2516,19 +3078,19 @@ async function run() {
   const launch = (session, waitId) => spawnGrace(fileURLToPath2(import.meta.url), dataDir, session, waitId);
   switch (entry) {
     case "session-start":
-      return sessionStart(input, deps);
+      return sessionStart(input, deps, undefined, wake);
     case "prompt-submit":
-      return promptSubmit(input, deps);
+      return promptSubmit(input, deps, wake);
     case "after-tool":
-      return afterTool(input, deps);
+      return afterTool(input, deps, wake);
     case "after-tool-failure":
-      return afterToolFailure(input, deps);
+      return afterToolFailure(input, deps, wake);
     case "after-agent":
-      return afterAgent(input, deps, launch);
+      return afterAgent(input, deps, launch, wake);
     case "notification":
-      return notification(input, deps, launch);
+      return notification(input, deps, launch, wake);
     case "session-end":
-      return sessionEnd(input, deps);
+      return sessionEnd(input, deps, wake);
     default:
       return "";
   }

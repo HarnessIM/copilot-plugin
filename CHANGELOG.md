@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.0
+
+- With the `harnessim` command line installed, each session starts its own wake helper and the wake watcher attaches to it; the plugin keeps its own loop when the helper is not there. Windows is unchanged.
+
 ## 0.1.6
 
 - The update command now works on a direct install too: `copilot plugin update harnessim`.

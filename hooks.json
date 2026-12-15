@@ -22,7 +22,7 @@
         "type": "command",
         "bash": "node \"$PLUGIN_ROOT/node/hook.mjs\" after-tool",
         "powershell": "node \"$env:PLUGIN_ROOT/node/hook.mjs\" after-tool",
-        "timeoutSec": 12
+        "timeoutSec": 20
       }
     ],
     "PostToolUseFailure": [
