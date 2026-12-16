@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.3
+
+- A resumed session no longer checks for wakes or hands out the wait line at its start; it says the operator's first message starts the wake, and the first prompt gives the wait line once.
+
 ## 0.2.2
 
 - On Windows each session now starts its own wake helper through `harnessim.exe` and the wake watcher attaches to it, as on Mac and Linux. The helper's process start time is read fresh. On Windows the plugin runs no wake loop of its own: with no command line, an older one, a refusal or no answer it redeems nothing, saves no token, and the wake watcher writes one line that messages will not wake the session and that the operator should install or update the HarnessIM CLI, then ends. Mac and Linux keep their own loop as the fallback.

@@ -912,7 +912,7 @@ function loadConfig(env) {
   };
 }
 
-var VERSION = "0.17.5";
+var VERSION = "0.17.6";
 var PLUGIN_HEADER = "X-HarnessIM-Plugin";
 var PRUNE_AFTER_MS = 7 * 24 * 60 * 60 * 1000;
 function loadDepsConfig(deps) {
@@ -1016,6 +1016,7 @@ function identityFromSetIdentity(toolInput, toolResponse) {
 }
 
 var NOT_WATCHING = "HarnessIM plugin: live notifications start once this session calls " + "set_identity on the harnessim MCP server — its answer carries this " + "session's wake token. No API key is needed.";
+var RESUME_WAKE = "HarnessIM: this session was resumed, so its wake starts after the operator's first message.";
 var RECONNECT_FIRST = "reconnect the HarnessIM MCP server first if HarnessIM tools are missing";
 var REFUSED = "HarnessIM plugin: this session's wake token was refused (its MCP session " + "ended, or another set_identity replaced it). Call set_identity again to " + `resume live notifications (${RECONNECT_FIRST}).`;
 var WAKE_ONLY = "This plugin tells the session when something is waiting for its " + "identity: call check_notifications then, not after every task.";
@@ -1469,6 +1470,7 @@ var NO_TOKEN_SLEEP_MS = 5000;
 var DEAD_SLEEP_MS = 30000;
 var REFUSED_CONFIRM_MS = 1e4;
 var SUPPRESSED_SLEEP_MS = 1e4;
+var AWAIT_TYPED_SLEEP_MS = 1000;
 var POLL_TIMEOUT_MS = 1e4;
 var HOLD_TIMEOUT_EXTRA_MS = 15000;
 var HELD_GAP_MS = ACTIVE_GAP_MS;
@@ -1554,6 +1556,10 @@ async function runLoop(deps) {
     deps.onTick?.(session);
     if (deps.signal.aborted)
       break;
+    if (deps.awaitTyped?.()) {
+      await deps.sleep(AWAIT_TYPED_SLEEP_MS, deps.signal);
+      continue;
+    }
     if (deps.suppressed?.(session.sessionId)) {
       await deps.sleep(SUPPRESSED_SLEEP_MS, deps.signal);
       continue;
@@ -1783,6 +1789,8 @@ function refusalOutput(event, notice) {
   });
 }
 
+var TYPED_KEEP_MS = 7 * 24 * 60 * 60 * 1000;
+
 var PLUGIN_MCP_URL = `${DEFAULT_BASE_URL}/mcp`;
 
 var NAME_MAX2 = 200;
@@ -1887,7 +1895,7 @@ import { createConnection } from "node:net";
 import { homedir } from "node:os";
 import { delimiter, dirname as dirname2, isAbsolute, join as join5 } from "node:path";
 import { fileURLToPath } from "node:url";
-var VERSION2 = "0.2.2";
+var VERSION2 = "0.2.3";
 var CLIENT_VERSION = `copilot/${VERSION2}`;
 var PLUGIN_HEADER2 = "X-HarnessIM-Plugin";
 var SESSION_START_BUDGET_MS = 4000;
@@ -3074,6 +3082,14 @@ async function startOwn(input, deps, chain, wake, saying) {
     const hint = resolveIdentity(undefined, findProjectFile(deps.cwd, readProjectFile)?.file, loadDepsConfig(deps));
     return context("SessionStart", withLine(hint ? `${NOT_WATCHING2} This project's identity is ${describeIdentity(hint)}.` : NOT_WATCHING2, twice));
   }
+  if (source === "resume") {
+    try {
+      updateState(deps.dataDir, sessionId, (value) => {
+        value.armOwed = true;
+      });
+    } catch {}
+    return context("SessionStart", withLine(RESUME_WAKE, twice));
+  }
   const who = wakeNotice(state.identity).identity;
   const checked = await checkTracked(deps, sessionId, `session-start:${source}`, SESSION_START_BUDGET_MS);
   const outcome = checked.outcome;
@@ -3086,6 +3102,21 @@ async function startOwn(input, deps, chain, wake, saying) {
   if (outcome.kind === "wake")
     return context("SessionStart", withLine(`HarnessIM: ${outcome.notice.text}. ${READ_HINT}`, twice));
   return context("SessionStart", withLine(withLine(`HarnessIM: watching for ${who}. ${WAKE_ONLY} ${waitLine(sessionId)}`, checked.live), twice));
+}
+function takeArm(deps, sessionId, outcome) {
+  try {
+    const state = loadState(deps.dataDir, sessionId);
+    if (!state.armOwed)
+      return;
+    updateState(deps.dataDir, sessionId, (value) => {
+      delete value.armOwed;
+    });
+    if (!state.wake || outcome.kind !== "wake" && outcome.kind !== "quiet")
+      return;
+    return `HarnessIM: watching for ${wakeNotice(state.identity).identity}. ${WAKE_ONLY} ${waitLine(sessionId)}`;
+  } catch {
+    return;
+  }
 }
 async function promptSubmit(input, deps, wake) {
   const sessionId = sessionIdOf(input.session_id);
@@ -3107,6 +3138,9 @@ async function promptSubmit(input, deps, wake) {
     lines.push(`HarnessIM: ${outcome.toolsUpdate}`);
   if (checked.live !== undefined)
     lines.push(checked.live);
+  const armed = takeArm(deps, sessionId, outcome);
+  if (armed !== undefined)
+    lines.push(armed);
   const said = saying === undefined ? undefined : await saying;
   const noCli = await noCliLine(wake, deps, sessionId, said);
   return mergeContext(context("UserPromptSubmit", lines.join(`

@@ -508,7 +508,7 @@ function loadConfig(env) {
   };
 }
 
-var VERSION = "0.17.5";
+var VERSION = "0.17.6";
 var PLUGIN_HEADER = "X-HarnessIM-Plugin";
 var PRUNE_AFTER_MS = 7 * 24 * 60 * 60 * 1000;
 function loadDepsConfig(deps) {
@@ -612,6 +612,7 @@ function identityFromSetIdentity(toolInput, toolResponse) {
 }
 
 var NOT_WATCHING = "HarnessIM plugin: live notifications start once this session calls " + "set_identity on the harnessim MCP server — its answer carries this " + "session's wake token. No API key is needed.";
+var RESUME_WAKE = "HarnessIM: this session was resumed, so its wake starts after the operator's first message.";
 var RECONNECT_FIRST = "reconnect the HarnessIM MCP server first if HarnessIM tools are missing";
 var REFUSED = "HarnessIM plugin: this session's wake token was refused (its MCP session " + "ended, or another set_identity replaced it). Call set_identity again to " + `resume live notifications (${RECONNECT_FIRST}).`;
 var WAKE_ONLY = "This plugin tells the session when something is waiting for its " + "identity: call check_notifications then, not after every task.";
@@ -1422,6 +1423,7 @@ var NO_TOKEN_SLEEP_MS = 5000;
 var DEAD_SLEEP_MS = 30000;
 var REFUSED_CONFIRM_MS = 1e4;
 var SUPPRESSED_SLEEP_MS = 1e4;
+var AWAIT_TYPED_SLEEP_MS = 1000;
 var POLL_TIMEOUT_MS = 1e4;
 var HOLD_TIMEOUT_EXTRA_MS = 15000;
 var HELD_GAP_MS = ACTIVE_GAP_MS;
@@ -1507,6 +1509,10 @@ async function runLoop(deps) {
     deps.onTick?.(session);
     if (deps.signal.aborted)
       break;
+    if (deps.awaitTyped?.()) {
+      await deps.sleep(AWAIT_TYPED_SLEEP_MS, deps.signal);
+      continue;
+    }
     if (deps.suppressed?.(session.sessionId)) {
       await deps.sleep(SUPPRESSED_SLEEP_MS, deps.signal);
       continue;
@@ -1632,7 +1638,7 @@ import { createConnection } from "node:net";
 import { homedir } from "node:os";
 import { delimiter, dirname as dirname2, isAbsolute, join as join4 } from "node:path";
 import { fileURLToPath } from "node:url";
-var VERSION2 = "0.2.2";
+var VERSION2 = "0.2.3";
 var CLIENT_VERSION = `copilot/${VERSION2}`;
 var PLUGIN_HEADER2 = "X-HarnessIM-Plugin";
 var SESSION_START_BUDGET_MS = 4000;
