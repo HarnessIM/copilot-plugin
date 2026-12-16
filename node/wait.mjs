@@ -476,7 +476,7 @@ function inWindowsProfile(path, env, home) {
   return false;
 }
 
-var VERSION = "0.2.5";
+var VERSION = "0.2.6";
 var CLIENT_VERSION = `copilot/${VERSION}`;
 var PLUGIN_HEADER = "X-HarnessIM-Plugin";
 var PRUNE_AFTER_MS = 7 * 24 * 60 * 60 * 1000;
@@ -487,7 +487,8 @@ var HARD_LIMIT_MS = {
   "after-tool-failure": 4500,
   "after-agent": 5000,
   notification: 2500,
-  "session-end": 1500
+  "session-end": 1500,
+  "permission-request": 2000
 };
 var AFTER_OTHER_TOOL_LIMIT_MS = 4500;
 var SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/;

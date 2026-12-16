@@ -49,6 +49,14 @@
         "timeoutSec": 10
       }
     ],
+    "permissionRequest": [
+      {
+        "type": "command",
+        "bash": "node \"$PLUGIN_ROOT/node/hook.mjs\" permission-request",
+        "powershell": "node \"$env:PLUGIN_ROOT/node/hook.mjs\" permission-request",
+        "timeoutSec": 8
+      }
+    ],
     "SessionEnd": [
       {
         "type": "command",

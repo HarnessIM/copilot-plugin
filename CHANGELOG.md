@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.6
+
+- A `permissionRequest` hook lets the shell run the plugin's own wake command (`node "<installed node/wait.mjs>" <session id>`) without asking after every wake. It allows that exact line only: no extra argument, shell syntax, other path or other script, and no other tool; everything else, including HarnessIM's own MCP tools, still asks.
+
 ## 0.2.5
 
 - The plugin runs no wake loop of its own on any system: it never redeems the claim, saves a wake token or long-polls, as it already did not on Windows. The wake runs only through `harnessim hook wake`; the model-run waiter attaches to the helper's stream and, with no live helper, says the one missing-CLI sentence only when no helper started. Publish only with or after the CLI that carries (beta.48).

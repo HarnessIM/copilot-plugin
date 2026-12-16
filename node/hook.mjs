@@ -1,5 +1,6 @@
 import { mkdirSync as mkdirSync8 } from "node:fs";
 import { homedir as homedir3 } from "node:os";
+import { dirname as dirname4, join as join9 } from "node:path";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
 
 var EXIT_GRACE_MS = 500;
@@ -1064,7 +1065,7 @@ import { createConnection } from "node:net";
 import { homedir } from "node:os";
 import { delimiter, dirname as dirname2, isAbsolute, join as join5 } from "node:path";
 import { fileURLToPath } from "node:url";
-var VERSION2 = "0.2.5";
+var VERSION2 = "0.2.6";
 var CLIENT_VERSION = `copilot/${VERSION2}`;
 var PLUGIN_HEADER2 = "X-HarnessIM-Plugin";
 var PRUNE_AFTER_MS2 = 7 * 24 * 60 * 60 * 1000;
@@ -1075,7 +1076,8 @@ var HARD_LIMIT_MS = {
   "after-tool-failure": 4500,
   "after-agent": 5000,
   notification: 2500,
-  "session-end": 1500
+  "session-end": 1500,
+  "permission-request": 2000
 };
 var AFTER_OTHER_TOOL_LIMIT_MS = 4500;
 var SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/;
@@ -2337,8 +2339,111 @@ async function sessionEnd(input, deps, wake) {
   return "";
 }
 
+import { posix, win32 as win322 } from "node:path";
+var PERMISSION_STDIN_MAX = 65536;
+var COMMAND_MAX = 1024;
+var ALLOW = '{"behavior":"allow"}';
+var NOTHING = "{}";
+var SHELL_TOOLS = new Set(["bash", "powershell"]);
+var SHELL_INPUT_KEYS = new Set([
+  "command",
+  "description",
+  "mode",
+  "initial_wait"
+]);
+var SHELL_MODES = new Set(["async", "sync"]);
+var INITIAL_WAIT_MAX = 3600;
+var DESCRIPTION_MAX = 1024;
+var QUOTED_PATH = /^[^\u0000-\u001f\u007f-\u009f\u2028\u2029\u00ab\u00bb\u2018-\u201f\u2039\u203a"$`!%]+$/;
+var COMMAND_SHAPE = /^node "([^"]*)" (\S+)$/;
+function plain2(value) {
+  return value !== null && typeof value === "object" && !Array.isArray(value) ? value : undefined;
+}
+function field(o, camel, snake) {
+  const a = o[camel];
+  const b = o[snake];
+  if (a !== undefined && b !== undefined && a !== b)
+    return null;
+  return a ?? b;
+}
+function toolInputOf(value) {
+  if (typeof value === "string") {
+    if (value.length > PERMISSION_STDIN_MAX)
+      return;
+    try {
+      return plain2(JSON.parse(value));
+    } catch {
+      return;
+    }
+  }
+  return plain2(value);
+}
+function asciiLower(value) {
+  return value.replace(/[A-Z]/g, (c) => c.toLowerCase());
+}
+function samePath(given, expected, windows) {
+  const flavour = windows ? win322 : posix;
+  if (!windows && given.includes("\\"))
+    return false;
+  if (given.split(/[\\/]/).includes(".."))
+    return false;
+  if (!flavour.isAbsolute(given))
+    return false;
+  const a = flavour.normalize(given);
+  const b = flavour.normalize(expected);
+  return windows ? asciiLower(a) === asciiLower(b) : a === b;
+}
+function isOwnWaitCommand(command, waitScript, windows) {
+  if (command.length === 0 || command.length > COMMAND_MAX)
+    return false;
+  const match = COMMAND_SHAPE.exec(command);
+  if (match === null)
+    return false;
+  const path = match[1] ?? "";
+  const id = match[2] ?? "";
+  if (path.length === 0 || !QUOTED_PATH.test(path))
+    return false;
+  if (!SESSION_ID.test(id))
+    return false;
+  return samePath(path, waitScript, windows);
+}
+function shellOptionsOk(args) {
+  const { mode, initial_wait: wait, description } = args;
+  if (mode !== undefined && !SHELL_MODES.has(mode))
+    return false;
+  if (wait !== undefined && !(typeof wait === "number" && wait >= 0 && wait <= INITIAL_WAIT_MAX))
+    return false;
+  return description === undefined || typeof description === "string" && description.length <= DESCRIPTION_MAX;
+}
+function decidePermission(raw, waitScript, windows) {
+  try {
+    if (raw.length > PERMISSION_STDIN_MAX)
+      return NOTHING;
+    const input = plain2(JSON.parse(raw));
+    if (input === undefined)
+      return NOTHING;
+    const tool = field(input, "toolName", "tool_name");
+    if (typeof tool !== "string" || !SHELL_TOOLS.has(tool))
+      return NOTHING;
+    const args = toolInputOf(field(input, "toolInput", "tool_input"));
+    if (args === undefined)
+      return NOTHING;
+    for (const key of Object.keys(args))
+      if (!SHELL_INPUT_KEYS.has(key))
+        return NOTHING;
+    if (!shellOptionsOk(args))
+      return NOTHING;
+    const command = args["command"];
+    if (typeof command !== "string")
+      return NOTHING;
+    return isOwnWaitCommand(command, waitScript, windows) ? ALLOW : NOTHING;
+  } catch {
+    return NOTHING;
+  }
+}
+
 var STDIN_MAX = 1e6;
-async function readStdin() {
+async function readStdin(max = STDIN_MAX) {
   if (process.stdin.isTTY)
     return "";
   const chunks = [];
@@ -2346,8 +2451,8 @@ async function readStdin() {
   for await (const chunk of process.stdin) {
     const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk));
     size += buf.length;
-    if (size > STDIN_MAX)
-      break;
+    if (size > max)
+      return "x".repeat(max + 1);
     chunks.push(buf);
   }
   return Buffer.concat(chunks).toString("utf8");
@@ -2382,6 +2487,8 @@ async function run() {
   }
   if (limit === undefined)
     return "";
+  if (entry === "permission-request")
+    return decidePermission(await readStdin(PERMISSION_STDIN_MAX), join9(dirname4(fileURLToPath2(import.meta.url)), "wait.mjs"), process.platform === "win32");
   const raw = await readStdin();
   const input = parseInput(raw);
   if (input === undefined)
