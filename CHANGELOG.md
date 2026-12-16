@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.5
+
+- The plugin runs no wake loop of its own on any system: it never redeems the claim, saves a wake token or long-polls, as it already did not on Windows. The wake runs only through `harnessim hook wake`; the model-run waiter attaches to the helper's stream and, with no live helper, says the one missing-CLI sentence only when no helper started. Publish only with or after the CLI that carries (beta.48).
+
 ## 0.2.4
 
 - On Windows the missing-CLI sentence shows only when no wake helper started: the `harnessim hook wake` call exited non-zero, was not found, or the CLI printed its own refusal. A helper that started but whose start-time or endpoint read is slow, fails or is not yet possible no longer triggers it, at set_identity or at the next prompt or session start.
