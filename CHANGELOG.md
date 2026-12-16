@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.1
+
+- A `subagentStop` hook runs a new `after-subagent` event that only clears the session's waiting notice. It does not run `after-agent`: that event can answer `{"decision":"block"}`, starts the idle timer and counts a turn, none of which a subagent ending should do.
+
+## 0.3.0
+
+- The plugin ships one JavaScript file, `node/harnessim.mjs`, in place of three (`hook`, `wait`, `doctor`). Every entry is `node harnessim.mjs <job> [args]`: `hook <event>` (stdin is the hook JSON), `permission` (the `permissionRequest` hook) and `wait <session id>` (the background wake line). The line the agent runs in the background is now `node "<plugin>/node/harnessim.mjs" wait <session id>`, and the `permissionRequest` allow rule matches exactly that line (same rules as before: the plugin's own quoted path, one plain session id, nothing else); the old `wait.mjs` line is no longer allowed. Removed: `node/doctor.mjs` (use `harnessim doctor --agent copilot`). Same hooks, same outputs.
+
 ## 0.2.7
 
 - The Stop hook asks for the wake listener at most once per turn (it asked twice) and never while this session's listener runs; an UNKNOWN helper answer never asks. The wake line is one short instruction: `HarnessIM wake: run in the background, re-run when it ends (not after an error), then call check_notifications: node "<path>" <id>`. The command is unchanged, so the permission rule still matches it.
