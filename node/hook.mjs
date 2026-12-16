@@ -1065,7 +1065,7 @@ import { createConnection } from "node:net";
 import { homedir } from "node:os";
 import { delimiter, dirname as dirname2, isAbsolute, join as join5 } from "node:path";
 import { fileURLToPath } from "node:url";
-var VERSION2 = "0.2.6";
+var VERSION2 = "0.2.7";
 var CLIENT_VERSION = `copilot/${VERSION2}`;
 var PLUGIN_HEADER2 = "X-HarnessIM-Plugin";
 var PRUNE_AFTER_MS2 = 7 * 24 * 60 * 60 * 1000;
@@ -1112,7 +1112,7 @@ function bundleDir(url = import.meta.url) {
 function waitCommand(sessionId, dir = bundleDir()) {
   return `node "${join5(dir, "wait.mjs")}" ${sessionId}`;
 }
-var WAIT_STEP = "To be woken while idle, run this with your shell tool in async mode (in the background), and run it again each time it finishes unless it printed an error; when it finishes, call check_notifications:";
+var WAIT_STEP = "HarnessIM wake: run in the background, re-run when it ends (not after an error), then call check_notifications:";
 function context(event, text) {
   return text ? JSON.stringify({
     additionalContext: text,
@@ -1163,7 +1163,7 @@ var WAITER_FILE = "waiter.json";
 var STOP_FILE = "wait-rearm.json";
 var WAITER_HEARTBEAT_MS = 1e4;
 var WAITER_STALE_MS = 35000;
-var MAX_STOP_BLOCKS = 2;
+var MAX_STOP_BLOCKS = 1;
 function waiterFile(dataDir, sessionId, name) {
   return join5(sessionDir(dataDir, sessionId), name);
 }
@@ -1231,8 +1231,8 @@ function releaseWaiter(dataDir, sessionId, pid) {
     });
   } catch {}
 }
-function waiterLive(dataDir, sessionId, now = Date.now(), alive = pidIsAlive) {
-  return waiterRecordLive(readWaiter(dataDir, sessionId), now, alive);
+function waiterHeartbeatFresh(dataDir, sessionId, now = Date.now()) {
+  return waiterRecordLive(readWaiter(dataDir, sessionId), now, () => true);
 }
 function stopBlocks(dataDir, sessionId) {
   const value = readSmallJson(waiterFile(dataDir, sessionId, STOP_FILE));
@@ -2308,7 +2308,7 @@ async function afterAgent(input, deps, launch, wake) {
   let rearm;
   if (!helped)
     clearStopBlocks(deps.dataDir, sessionId);
-  else if (waiterLive(deps.dataDir, sessionId, deps.now?.() ?? Date.now()))
+  else if (waiterHeartbeatFresh(deps.dataDir, sessionId, deps.now?.() ?? Date.now()))
     clearStopBlocks(deps.dataDir, sessionId);
   else if (nextStopBlock(deps.dataDir, sessionId, input.stop_hook_active === true, deps.now?.() ?? Date.now()) === "block")
     rearm = waitLine(sessionId);

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.7
+
+- The Stop hook asks for the wake listener at most once per turn (it asked twice) and never while this session's listener runs; an UNKNOWN helper answer never asks. The wake line is one short instruction: `HarnessIM wake: run in the background, re-run when it ends (not after an error), then call check_notifications: node "<path>" <id>`. The command is unchanged, so the permission rule still matches it.
+
 ## 0.2.6
 
 - A `permissionRequest` hook lets the shell run the plugin's own wake command (`node "<installed node/wait.mjs>" <session id>`) without asking after every wake. It allows that exact line only: no extra argument, shell syntax, other path or other script, and no other tool; everything else, including HarnessIM's own MCP tools, still asks.
