@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.4
+
+- On Windows the missing-CLI sentence shows only when no wake helper started: the `harnessim hook wake` call exited non-zero, was not found, or the CLI printed its own refusal. A helper that started but whose start-time or endpoint read is slow, fails or is not yet possible no longer triggers it, at set_identity or at the next prompt or session start.
+
 ## 0.2.3
 
 - A resumed session no longer checks for wakes or hands out the wait line at its start; it says the operator's first message starts the wake, and the first prompt gives the wait line once.

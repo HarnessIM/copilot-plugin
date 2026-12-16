@@ -3,7 +3,7 @@
     "im": {
       "type": "http",
       "url": "https://agents.harnessim.com/mcp",
-      "headers": { "X-HarnessIM-Plugin": "copilot/0.2.3" },
+      "headers": { "X-HarnessIM-Plugin": "copilot/0.2.4" },
       "tools": ["*"]
     }
   }

@@ -508,7 +508,7 @@ function loadConfig(env) {
   };
 }
 
-var VERSION = "0.17.6";
+var VERSION = "0.17.7";
 var PLUGIN_HEADER = "X-HarnessIM-Plugin";
 var PRUNE_AFTER_MS = 7 * 24 * 60 * 60 * 1000;
 function loadDepsConfig(deps) {
@@ -1638,7 +1638,7 @@ import { createConnection } from "node:net";
 import { homedir } from "node:os";
 import { delimiter, dirname as dirname2, isAbsolute, join as join4 } from "node:path";
 import { fileURLToPath } from "node:url";
-var VERSION2 = "0.2.3";
+var VERSION2 = "0.2.4";
 var CLIENT_VERSION = `copilot/${VERSION2}`;
 var PLUGIN_HEADER2 = "X-HarnessIM-Plugin";
 var SESSION_START_BUDGET_MS = 4000;
@@ -1851,6 +1851,7 @@ var HOOK_WAKE_OUT_MAX = 16384;
 var ENDPOINT_FILE_MAX = 4096;
 var ENDPOINT_REPLY_MAX = 1024;
 var ENDPOINT_START_SLACK_S = 2;
+var ENDPOINT_UNKNOWN = "UNKNOWN";
 var ENDPOINT_KEY = /^[0-9a-f]{64}$/;
 var CLI_DIRS = ["HARNESSIM_CLI_DIR", "HARNESSIM_HOST_DIR"];
 function realProbe() {
@@ -2022,7 +2023,9 @@ async function endpointAsk(sessionKey, verb, seams) {
     if (found === undefined)
       return;
     const now = seams.startOf(found.pid, found.started);
-    if (now === undefined || Math.abs(now - found.started) > ENDPOINT_START_SLACK_S)
+    if (now === undefined)
+      return ENDPOINT_UNKNOWN;
+    if (Math.abs(now - found.started) > ENDPOINT_START_SLACK_S)
       return;
     return await seams.connect(found.port, `${found.key} ${verb}
 `, WAKE_ASK_MS);
@@ -2234,6 +2237,12 @@ function createWakeHelp(cli, id, raw) {
     const answer = await within(WAKE_ASK_BOUND_MS, undefined, Promise.resolve().then(() => cli.ask(key, "STATUS")));
     return (answer ?? "").startsWith("OK live");
   }
+  async function absent() {
+    const answer = await within(WAKE_ASK_BOUND_MS, ENDPOINT_UNKNOWN, Promise.resolve().then(() => cli.ask(key, "STATUS")));
+    if (answer === ENDPOINT_UNKNOWN)
+      return false;
+    return !(answer ?? "").startsWith("OK live");
+  }
   async function poll() {
     const began = cli.now();
     for (let turn = 0;turn < WAKE_POLL_CAP; turn += 1) {
@@ -2248,6 +2257,8 @@ function createWakeHelp(cli, id, raw) {
   }
   return {
     live,
+    absent,
+    started: () => spawned,
     said: () => refusal,
     async bind() {
       const ran = await invoke("after-set-identity");
