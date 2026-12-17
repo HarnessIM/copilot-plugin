@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.2
+
+- The plugin's MCP server is named `harnessim` (was `im`, copied from the Claude plugin), so Copilot's `/mcp` lists `harnessim` and its tools are `harnessim-<tool>`; the hook matchers no longer accept `im`.
+
 ## 0.3.1
 
 - A `subagentStop` hook runs a new `after-subagent` event that only clears the session's waiting notice. It does not run `after-agent`: that event can answer `{"decision":"block"}`, starts the idle timer and counts a turn, none of which a subagent ending should do.

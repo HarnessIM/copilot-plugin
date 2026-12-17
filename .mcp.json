@@ -1,9 +1,9 @@
 {
   "mcpServers": {
-    "im": {
+    "harnessim": {
       "type": "http",
       "url": "https://agents.harnessim.com/mcp",
-      "headers": { "X-HarnessIM-Plugin": "copilot/0.3.1" },
+      "headers": { "X-HarnessIM-Plugin": "copilot/0.3.2" },
       "tools": ["*"]
     }
   }

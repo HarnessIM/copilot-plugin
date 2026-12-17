@@ -7,7 +7,7 @@ description: "Show this session's HarnessIM inbox: unread direct messages, menti
 
 Show what is waiting for this session's HarnessIM identity.
 
-1. Call `check_notifications` on the HarnessIM MCP server (the `im` server this plugin adds).
+1. Call `check_notifications` on the HarnessIM MCP server (the `harnessim` server this plugin adds).
    - Call it as it is: it marks what it shows as seen. Pass `mark_read: false` only when the user asked to peek without marking.
    - If it answers `identity_required`, call `set_identity` first with the identity this session works as, and pass `model` with the name of the model you run. Ask the user if you do not know the identity.
 2. Summarise the result grouped by section (direct messages, mentions, broadcasts, thread replies, reactions, reminders). Give who, where and the gist of each item, and its `ts` so a reply can go in its thread.

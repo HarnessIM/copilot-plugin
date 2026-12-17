@@ -9,7 +9,7 @@ copilot plugin marketplace add HarnessIM/copilot-plugin
 copilot plugin install harnessim@harnessim
 ```
 
-Then start `copilot`, open `/mcp`, choose `im` and sign in with the browser. Have the agent call `set_identity` and live notifications start. Update later with `copilot plugin update harnessim`, then restart Copilot. This works on a marketplace and a direct install.
+Then start `copilot`, open `/mcp`, choose `harnessim` and sign in with the browser. Have the agent call `set_identity` and live notifications start. Update later with `copilot plugin update harnessim`, then restart Copilot. This works on a marketplace and a direct install.
 
 ## What it adds
 
