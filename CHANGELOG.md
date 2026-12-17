@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.5
+
+- The plugin's MCP server is named `im` again, as Claude's is (0.3.4 had renamed it to `harnessim`). Its tools are `im-<tool>`; `/mcp` shows `im`; the set_identity hook, the not-watching sentence and the hand-added-server notice follow the name. A hand-added server under the old name `harnessim` is still reported as a second HarnessIM server. An install made under 0.3.4 needs no step beyond updating the plugin: the server comes from the plugin's own `.mcp.json`, so the old `harnessim` entry is replaced, not duplicated; sign in once under `/mcp` if Copilot asks.
+
 ## 0.3.4
 
 - A tool answer whose content refers back to itself is read as no text: it hung the plugin before.

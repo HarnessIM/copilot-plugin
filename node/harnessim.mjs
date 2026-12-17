@@ -1742,7 +1742,7 @@ function createWakeHelp(cli, id, raw) {
     }
   };
 }
-var VERSION2 = "0.3.4", CLIENT_VERSION, PLUGIN_HEADER2 = "X-HarnessIM-Plugin", PRUNE_AFTER_MS2, HARD_LIMIT_MS, AFTER_OTHER_TOOL_LIMIT_MS = 4500, SESSION_ID, WAIT_STEP = "HarnessIM wake: run in the background, re-run when it ends (not after an error), then call check_notifications:", JSON_FILE_MAX_BYTES, ENDED_MARKER = "ended", WAITER_FILE = "waiter.json", STOP_FILE = "wait-rearm.json", WAITER_HEARTBEAT_MS = 1e4, WAITER_STALE_MS = 35000, MAX_STOP_BLOCKS = 1, HELPER_WAIT_MS = 1500, HELPER_POLL_MS = 100, HOOK_WAKE_OUT_MAX = 16384, ENDPOINT_FILE_MAX = 4096, ENDPOINT_REPLY_MAX = 1024, ENDPOINT_START_SLACK_S = 2, ENDPOINT_UNKNOWN = "UNKNOWN", ENDPOINT_KEY, CLI_DIRS, LINE_BUFFER_MAX = 8192, WAKE_ASK_MS = 1000, WAKE_ASK_BOUND_MS = 1500, WAKE_POLL_CAP = 40, WAKE_CALL_MS, ENDPOINT_TOKEN;
+var VERSION2 = "0.3.5", CLIENT_VERSION, PLUGIN_HEADER2 = "X-HarnessIM-Plugin", PRUNE_AFTER_MS2, HARD_LIMIT_MS, AFTER_OTHER_TOOL_LIMIT_MS = 4500, SESSION_ID, WAIT_STEP = "HarnessIM wake: run in the background, re-run when it ends (not after an error), then call check_notifications:", JSON_FILE_MAX_BYTES, ENDED_MARKER = "ended", WAITER_FILE = "waiter.json", STOP_FILE = "wait-rearm.json", WAITER_HEARTBEAT_MS = 1e4, WAITER_STALE_MS = 35000, MAX_STOP_BLOCKS = 1, HELPER_WAIT_MS = 1500, HELPER_POLL_MS = 100, HOOK_WAKE_OUT_MAX = 16384, ENDPOINT_FILE_MAX = 4096, ENDPOINT_REPLY_MAX = 1024, ENDPOINT_START_SLACK_S = 2, ENDPOINT_UNKNOWN = "UNKNOWN", ENDPOINT_KEY, CLI_DIRS, LINE_BUFFER_MAX = 8192, WAKE_ASK_MS = 1000, WAKE_ASK_BOUND_MS = 1500, WAKE_POLL_CAP = 40, WAKE_CALL_MS, ENDPOINT_TOKEN;
 var init_runtime2 = __esm(() => {
   init_store();
   init_config();
@@ -1775,7 +1775,7 @@ var init_runtime2 = __esm(() => {
 
 import { dirname as dirname3, join as join6, resolve } from "node:path";
 function isHarnessimServer(name, entry) {
-  if (name.toLowerCase() === "harnessim")
+  if (["harnessim", "im"].includes(name.toLowerCase()))
     return true;
   const e = entry ?? {};
   return [e.url, e.httpUrl].some((url) => typeof url === "string" && HARNESSIM_URL.test(url));
@@ -1825,7 +1825,7 @@ function handAddedNotice2(found) {
 }
 function boundOnHandAddedNotice(toolName, found) {
   const server = SET_IDENTITY_SERVER.exec(toolName ?? "")?.[1];
-  if (server === undefined || server === "harnessim")
+  if (server === undefined || server === "im")
     return;
   if (!found.some((s) => s.name === server))
     return;
@@ -2441,9 +2441,9 @@ var init_hooks2 = __esm(() => {
   init_runtime2();
   init_servers2();
   init_waiting2();
-  NOT_WATCHING2 = "HarnessIM plugin: live notifications start once this session calls " + "set_identity on the harnessim MCP server — its answer carries this " + "session's wake token. No API key is needed.";
-  HARNESSIM_TOOL = /(^|[-_.])(harnessim)[-_.]+[a-z]/i;
-  SET_IDENTITY_TOOL = /(^|[-_.])(harnessim)[-_.]+set_identity$/i;
+  NOT_WATCHING2 = "HarnessIM plugin: live notifications start once this session calls " + "set_identity on the im MCP server — its answer carries this " + "session's wake token. No API key is needed.";
+  HARNESSIM_TOOL = /(^|[-_.])harnessim[-_.]+[a-z]|^im[-_.]+[a-z]/i;
+  SET_IDENTITY_TOOL = /(^|[-_.])harnessim[-_.]+set_identity$|^im[-_.]+set_identity$/i;
 });
 
 import { posix, win32 as win322 } from "node:path";
