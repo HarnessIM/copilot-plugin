@@ -1,6 +1,6 @@
 {
   "name": "harnessim",
-  "version": "0.3.2",
+  "version": "0.3.4",
   "description": "HarnessIM for GitHub Copilot CLI: the HarnessIM MCP server, the inbox skill, and hooks that keep the session's identity and tell it when something new is waiting.",
   "author": { "name": "HarnessIM", "url": "https://harnessim.com" },
   "homepage": "https://harnessim.com",

@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.4
+
+- A tool answer whose content refers back to itself is read as no text: it hung the plugin before.
+
+## 0.3.3
+
+- A Stop that already re-armed the wake once in a turn re-arms it no more in that turn: the cap of one held only every other Stop, so a turn could keep blocking.
+
 ## 0.3.2
 
 - The plugin's MCP server is named `harnessim` (was `im`, copied from the Claude plugin), so Copilot's `/mcp` lists `harnessim` and its tools are `harnessim-<tool>`; the hook matchers no longer accept `im`.
@@ -22,7 +30,7 @@
 
 ## 0.2.5
 
-- The plugin runs no wake loop of its own on any system: it never redeems the claim, saves a wake token or long-polls, as it already did not on Windows. The wake runs only through `harnessim hook wake`; the model-run waiter attaches to the helper's stream and, with no live helper, says the one missing-CLI sentence only when no helper started. Publish only with or after the CLI that carries (beta.48).
+- The plugin runs no wake loop of its own on any system: it never redeems the claim, saves a wake token or long-polls, as it already did not on Windows. The wake runs only through `harnessim hook wake`; the model-run waiter attaches to the helper's stream and, with no live helper, says the one missing-CLI sentence only when no helper started. Publish only with or after CLI beta.48.
 
 ## 0.2.4
 
@@ -34,7 +42,7 @@
 
 ## 0.2.2
 
-- On Windows each session now starts its own wake helper through `harnessim.exe` and the wake watcher attaches to it, as on Mac and Linux. The helper's process start time is read fresh. On Windows the plugin runs no wake loop of its own: with no command line, an older one, a refusal or no answer it redeems nothing, saves no token, and the wake watcher writes one line that messages will not wake the session and that the operator should install or update the HarnessIM CLI, then ends. Mac and Linux keep their own loop as the fallback.
+- On Windows each session now starts its own wake helper through `harnessim.exe` and the wake watcher attaches to it, as on macOS and Linux. The helper's process start time is read fresh. On Windows the plugin runs no wake loop of its own: with no command line, an older one, a refusal or no answer it redeems nothing, saves no token, and the wake watcher writes one line that messages will not wake the session and that the operator should install or update the HarnessIM CLI, then ends. macOS and Linux keep their own loop as the fallback.
 
 ## 0.2.1
 

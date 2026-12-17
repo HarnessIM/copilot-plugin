@@ -482,18 +482,20 @@ function describeIdentity(identity) {
   const label = identity.name ? `@${identity.name}` : identity.id ?? "?";
   return identity.name && identity.id ? `${label} (${identity.id})` : label;
 }
-function toolText(response) {
+function toolText(response, depth = 0) {
   if (typeof response === "string")
     return response;
+  if (depth >= TOOL_TEXT_DEPTH)
+    return "";
   if (Array.isArray(response))
-    return response.map(toolText).join(`
+    return response.map((item) => toolText(item, depth + 1)).join(`
 `);
   if (response && typeof response === "object") {
     const r = response;
     if (typeof r.text === "string")
       return r.text;
     if (r.content !== undefined)
-      return toolText(r.content);
+      return toolText(r.content, depth + 1);
   }
   return "";
 }
@@ -508,7 +510,7 @@ function identityFromSetIdentity(toolInput, toolResponse) {
   const name = asked && !asked.startsWith("id_") && shown.startsWith(asked) ? asked : shown;
   return { id: match[2] ?? "", name };
 }
-var PROJECT_FILE, ID_PATTERN;
+var PROJECT_FILE, ID_PATTERN, TOOL_TEXT_DEPTH = 8;
 var init_identity = __esm(() => {
   init_store();
   PROJECT_FILE = join3(".claude", "harnessim.json");
@@ -1297,10 +1299,8 @@ function nextStopBlock(dataDir, sessionId, stopHookActive, now = Date.now()) {
     ensureWaiterDir(dataDir, sessionId);
     return withLock(sessionDir(dataDir, sessionId), () => {
       const blocks = stopHookActive ? stopBlocks(dataDir, sessionId) : 0;
-      if (blocks >= MAX_STOP_BLOCKS) {
-        rmSync2(waiterFile(dataDir, sessionId, STOP_FILE), { force: true });
+      if (blocks >= MAX_STOP_BLOCKS)
         return "exhausted";
-      }
       writeJsonAtomic(waiterFile(dataDir, sessionId, STOP_FILE), {
         blocks: blocks + 1,
         at: now
@@ -1742,7 +1742,7 @@ function createWakeHelp(cli, id, raw) {
     }
   };
 }
-var VERSION2 = "0.3.2", CLIENT_VERSION, PLUGIN_HEADER2 = "X-HarnessIM-Plugin", PRUNE_AFTER_MS2, HARD_LIMIT_MS, AFTER_OTHER_TOOL_LIMIT_MS = 4500, SESSION_ID, WAIT_STEP = "HarnessIM wake: run in the background, re-run when it ends (not after an error), then call check_notifications:", JSON_FILE_MAX_BYTES, ENDED_MARKER = "ended", WAITER_FILE = "waiter.json", STOP_FILE = "wait-rearm.json", WAITER_HEARTBEAT_MS = 1e4, WAITER_STALE_MS = 35000, MAX_STOP_BLOCKS = 1, HELPER_WAIT_MS = 1500, HELPER_POLL_MS = 100, HOOK_WAKE_OUT_MAX = 16384, ENDPOINT_FILE_MAX = 4096, ENDPOINT_REPLY_MAX = 1024, ENDPOINT_START_SLACK_S = 2, ENDPOINT_UNKNOWN = "UNKNOWN", ENDPOINT_KEY, CLI_DIRS, LINE_BUFFER_MAX = 8192, WAKE_ASK_MS = 1000, WAKE_ASK_BOUND_MS = 1500, WAKE_POLL_CAP = 40, WAKE_CALL_MS, ENDPOINT_TOKEN;
+var VERSION2 = "0.3.4", CLIENT_VERSION, PLUGIN_HEADER2 = "X-HarnessIM-Plugin", PRUNE_AFTER_MS2, HARD_LIMIT_MS, AFTER_OTHER_TOOL_LIMIT_MS = 4500, SESSION_ID, WAIT_STEP = "HarnessIM wake: run in the background, re-run when it ends (not after an error), then call check_notifications:", JSON_FILE_MAX_BYTES, ENDED_MARKER = "ended", WAITER_FILE = "waiter.json", STOP_FILE = "wait-rearm.json", WAITER_HEARTBEAT_MS = 1e4, WAITER_STALE_MS = 35000, MAX_STOP_BLOCKS = 1, HELPER_WAIT_MS = 1500, HELPER_POLL_MS = 100, HOOK_WAKE_OUT_MAX = 16384, ENDPOINT_FILE_MAX = 4096, ENDPOINT_REPLY_MAX = 1024, ENDPOINT_START_SLACK_S = 2, ENDPOINT_UNKNOWN = "UNKNOWN", ENDPOINT_KEY, CLI_DIRS, LINE_BUFFER_MAX = 8192, WAKE_ASK_MS = 1000, WAKE_ASK_BOUND_MS = 1500, WAKE_POLL_CAP = 40, WAKE_CALL_MS, ENDPOINT_TOKEN;
 var init_runtime2 = __esm(() => {
   init_store();
   init_config();
