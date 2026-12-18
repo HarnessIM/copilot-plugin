@@ -4,72 +4,72 @@
     "SessionStart": [
       {
         "type": "command",
-        "bash": "node \"$PLUGIN_ROOT/node/harnessim.mjs\" hook session-start",
-        "powershell": "node \"$env:PLUGIN_ROOT/node/harnessim.mjs\" hook session-start",
+        "bash": "harnessim hook --from-plugin copilot session-start",
+        "powershell": "harnessim hook --from-plugin copilot session-start",
         "timeoutSec": 15
       }
     ],
     "UserPromptSubmit": [
       {
         "type": "command",
-        "bash": "node \"$PLUGIN_ROOT/node/harnessim.mjs\" hook prompt-submit",
-        "powershell": "node \"$env:PLUGIN_ROOT/node/harnessim.mjs\" hook prompt-submit",
+        "bash": "harnessim hook --from-plugin copilot prompt-submit",
+        "powershell": "harnessim hook --from-plugin copilot prompt-submit",
         "timeoutSec": 10
       }
     ],
     "PostToolUse": [
       {
         "type": "command",
-        "bash": "node \"$PLUGIN_ROOT/node/harnessim.mjs\" hook after-tool",
-        "powershell": "node \"$env:PLUGIN_ROOT/node/harnessim.mjs\" hook after-tool",
+        "bash": "harnessim hook --from-plugin copilot after-tool",
+        "powershell": "harnessim hook --from-plugin copilot after-tool",
         "timeoutSec": 20
       }
     ],
     "PostToolUseFailure": [
       {
         "type": "command",
-        "bash": "node \"$PLUGIN_ROOT/node/harnessim.mjs\" hook after-tool-failure",
-        "powershell": "node \"$env:PLUGIN_ROOT/node/harnessim.mjs\" hook after-tool-failure",
+        "bash": "harnessim hook --from-plugin copilot after-tool-failure",
+        "powershell": "harnessim hook --from-plugin copilot after-tool-failure",
         "timeoutSec": 12
       }
     ],
     "Stop": [
       {
         "type": "command",
-        "bash": "node \"$PLUGIN_ROOT/node/harnessim.mjs\" hook after-agent",
-        "powershell": "node \"$env:PLUGIN_ROOT/node/harnessim.mjs\" hook after-agent",
+        "bash": "harnessim hook --from-plugin copilot after-agent",
+        "powershell": "harnessim hook --from-plugin copilot after-agent",
         "timeoutSec": 10
       }
     ],
     "subagentStop": [
       {
         "type": "command",
-        "bash": "node \"$PLUGIN_ROOT/node/harnessim.mjs\" hook after-subagent",
-        "powershell": "node \"$env:PLUGIN_ROOT/node/harnessim.mjs\" hook after-subagent",
+        "bash": "harnessim hook --from-plugin copilot after-subagent",
+        "powershell": "harnessim hook --from-plugin copilot after-subagent",
         "timeoutSec": 10
       }
     ],
     "Notification": [
       {
         "type": "command",
-        "bash": "node \"$PLUGIN_ROOT/node/harnessim.mjs\" hook notification",
-        "powershell": "node \"$env:PLUGIN_ROOT/node/harnessim.mjs\" hook notification",
+        "bash": "harnessim hook --from-plugin copilot notification",
+        "powershell": "harnessim hook --from-plugin copilot notification",
         "timeoutSec": 10
       }
     ],
     "permissionRequest": [
       {
         "type": "command",
-        "bash": "node \"$PLUGIN_ROOT/node/harnessim.mjs\" permission",
-        "powershell": "node \"$env:PLUGIN_ROOT/node/harnessim.mjs\" permission",
+        "bash": "harnessim hook --from-plugin copilot-permission",
+        "powershell": "harnessim hook --from-plugin copilot-permission",
         "timeoutSec": 8
       }
     ],
     "SessionEnd": [
       {
         "type": "command",
-        "bash": "node \"$PLUGIN_ROOT/node/harnessim.mjs\" hook session-end",
-        "powershell": "node \"$env:PLUGIN_ROOT/node/harnessim.mjs\" hook session-end",
+        "bash": "harnessim hook --from-plugin copilot session-end",
+        "powershell": "harnessim hook --from-plugin copilot session-end",
         "timeoutSec": 8
       }
     ]

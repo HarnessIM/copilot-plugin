@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.0
+
+- The plugin runs on the `harnessim` command line alone: no Node.js is needed on the computer. All its hooks call `harnessim hook --from-plugin copilot …`, the permission auto-allow is `harnessim hook --from-plugin copilot-permission` (allowing exactly `harnessim hook copilot-wait --session <id>`), and the background wait the plugin asks the agent to start is `harnessim hook copilot-wait --session <id>`. Needs CLI 0.0.1-beta.60 or newer (`harnessim host update`).
+
 ## 0.3.5
 
 - The plugin's MCP server is named `im` again, as Claude's is (0.3.4 had renamed it to `harnessim`). Its tools are `im-<tool>`; `/mcp` shows `im`; the set_identity hook, the not-watching sentence and the hand-added-server notice follow the name. A hand-added server under the old name `harnessim` is still reported as a second HarnessIM server. An install made under 0.3.4 needs no step beyond updating the plugin: the server comes from the plugin's own `.mcp.json`, so the old `harnessim` entry is replaced, not duplicated; sign in once under `/mcp` if Copilot asks.
