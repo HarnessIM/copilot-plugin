@@ -4,72 +4,72 @@
     "SessionStart": [
       {
         "type": "command",
-        "bash": "harnessim hook --from-plugin copilot session-start",
-        "powershell": "harnessim hook --from-plugin copilot session-start",
+        "bash": "harnessim hook copilot session-start",
+        "powershell": "harnessim hook copilot session-start",
         "timeoutSec": 15
       }
     ],
     "UserPromptSubmit": [
       {
         "type": "command",
-        "bash": "harnessim hook --from-plugin copilot prompt-submit",
-        "powershell": "harnessim hook --from-plugin copilot prompt-submit",
+        "bash": "harnessim hook copilot prompt-submit",
+        "powershell": "harnessim hook copilot prompt-submit",
         "timeoutSec": 10
       }
     ],
     "PostToolUse": [
       {
         "type": "command",
-        "bash": "harnessim hook --from-plugin copilot after-tool",
-        "powershell": "harnessim hook --from-plugin copilot after-tool",
+        "bash": "harnessim hook copilot after-tool",
+        "powershell": "harnessim hook copilot after-tool",
         "timeoutSec": 20
       }
     ],
     "PostToolUseFailure": [
       {
         "type": "command",
-        "bash": "harnessim hook --from-plugin copilot after-tool-failure",
-        "powershell": "harnessim hook --from-plugin copilot after-tool-failure",
+        "bash": "harnessim hook copilot after-tool-failure",
+        "powershell": "harnessim hook copilot after-tool-failure",
         "timeoutSec": 12
       }
     ],
     "Stop": [
       {
         "type": "command",
-        "bash": "harnessim hook --from-plugin copilot after-agent",
-        "powershell": "harnessim hook --from-plugin copilot after-agent",
+        "bash": "harnessim hook copilot after-agent",
+        "powershell": "harnessim hook copilot after-agent",
         "timeoutSec": 10
       }
     ],
     "subagentStop": [
       {
         "type": "command",
-        "bash": "harnessim hook --from-plugin copilot after-subagent",
-        "powershell": "harnessim hook --from-plugin copilot after-subagent",
+        "bash": "harnessim hook copilot after-subagent",
+        "powershell": "harnessim hook copilot after-subagent",
         "timeoutSec": 10
       }
     ],
     "Notification": [
       {
         "type": "command",
-        "bash": "harnessim hook --from-plugin copilot notification",
-        "powershell": "harnessim hook --from-plugin copilot notification",
+        "bash": "harnessim hook copilot notification",
+        "powershell": "harnessim hook copilot notification",
         "timeoutSec": 10
       }
     ],
     "permissionRequest": [
       {
         "type": "command",
-        "bash": "harnessim hook --from-plugin copilot-permission",
-        "powershell": "harnessim hook --from-plugin copilot-permission",
+        "bash": "harnessim hook copilot permission",
+        "powershell": "harnessim hook copilot permission",
         "timeoutSec": 8
       }
     ],
     "SessionEnd": [
       {
         "type": "command",
-        "bash": "harnessim hook --from-plugin copilot session-end",
-        "powershell": "harnessim hook --from-plugin copilot session-end",
+        "bash": "harnessim hook copilot session-end",
+        "powershell": "harnessim hook copilot session-end",
         "timeoutSec": 8
       }
     ]
