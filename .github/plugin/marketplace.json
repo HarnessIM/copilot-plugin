@@ -1,0 +1,12 @@
+{
+  "name": "harnessim",
+  "owner": { "name": "HarnessIM" },
+  "plugins": [
+    {
+      "name": "harnessim",
+      "description": "HarnessIM for GitHub Copilot CLI",
+      "version": "0.0.1-beta.1",
+      "source": "."
+    }
+  ]
+}

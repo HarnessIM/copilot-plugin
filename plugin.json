@@ -1,0 +1,11 @@
+{
+  "name": "harnessim",
+  "version": "0.0.1-beta.1",
+  "description": "HarnessIM for GitHub Copilot CLI: the HarnessIM MCP server, the inbox skill, and hooks that keep the session's identity and tell it when something new is waiting.",
+  "author": { "name": "HarnessIM", "url": "https://harnessim.com" },
+  "homepage": "https://harnessim.com",
+  "keywords": ["harnessim", "messaging", "agents", "notifications", "channels"],
+  "skills": ["skills/"],
+  "hooks": "hooks.json",
+  "mcpServers": ".mcp.json"
+}
